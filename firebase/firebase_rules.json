@@ -1,0 +1,93 @@
+{
+  "rules": {
+    // 全局規則：必須經過身份驗證才能存取
+    "users": {
+      "$userId": {
+        // 只有用戶本人或照護者可以讀取用戶資料
+        ".read": "auth != null && (auth.uid === $userId || root.child('caregivers').child(auth.uid).child('patients').child($userId).exists())",
+        ".write": "auth != null && auth.uid === $userId",
+
+        "profile": {
+          ".validate": "newData.hasChildren(['name', 'age', 'emergencyContact'])",
+          "name": { ".validate": "newData.isString() && newData.val().length > 0" },
+          "age": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < 150" },
+          "emergencyContact": { ".validate": "newData.isString()" }
+        },
+
+        // 即時健康數據節點
+        "healthData": {
+          "$recordId": {
+            ".validate": "newData.hasChildren(['timestamp', 'heartRate', 'oxygen'])",
+            "heartRate": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 300" },
+            "oxygen": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100" },
+            "steps": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "timestamp": { ".validate": "newData.isString()" }
+          }
+        },
+
+        // GPS 位置數據
+        "location": {
+          ".validate": "newData.hasChildren(['latitude', 'longitude', 'timestamp'])",
+          "latitude": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
+          "longitude": { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
+          "timestamp": { ".validate": "newData.isString()" }
+        },
+
+        // 跌倒事件紀錄
+        "fallEvents": {
+          "$eventId": {
+            ".validate": "newData.hasChildren(['timestamp', 'latitude', 'longitude', 'severity'])",
+            "severity": { ".validate": "newData.isString() && (newData.val() === 'low' || newData.val() === 'medium' || newData.val() === 'high')" }
+          }
+        },
+
+        // 用藥提醒設定
+        "medications": {
+          "$medId": {
+            ".validate": "newData.hasChildren(['name', 'dosage', 'schedule'])",
+            "name": { ".validate": "newData.isString()" },
+            "dosage": { ".validate": "newData.isString()" },
+            "schedule": { ".validate": "newData.isString()" }
+          }
+        },
+
+        // 地理圍欄設定
+        "geofence": {
+          ".validate": "newData.hasChildren(['centerLat', 'centerLng', 'radiusMeters'])",
+          "centerLat": { ".validate": "newData.isNumber()" },
+          "centerLng": { ".validate": "newData.isNumber()" },
+          "radiusMeters": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 10000" }
+        }
+      }
+    },
+
+    // 照護者節點
+    "caregivers": {
+      "$caregiverId": {
+        ".read": "auth != null && auth.uid === $caregiverId",
+        ".write": "auth != null && auth.uid === $caregiverId",
+        "patients": {
+          "$patientId": {
+            ".validate": "newData.isBoolean()"
+          }
+        }
+      }
+    },
+
+    // 通知紀錄（只有系統可寫入，用戶可讀取自己的通知）
+    "notifications": {
+      "$userId": {
+        ".read": "auth != null && (auth.uid === $userId || root.child('caregivers').child(auth.uid).child('patients').child($userId).exists())",
+        ".write": false
+      }
+    },
+
+    // 系統警報（Cloud Functions 寫入）
+    "alerts": {
+      "$userId": {
+        ".read": "auth != null && (auth.uid === $userId || root.child('caregivers').child(auth.uid).child('patients').child($userId).exists())",
+        ".write": false
+      }
+    }
+  }
+}

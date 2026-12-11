@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== 輔助函數 =====
+
+    // 檢查是否為已驗證用戶
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // 檢查是否為資料擁有者
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // 檢查是否為該用戶的照護者
+    function isCaregiver(userId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/caregivers/$(request.auth.uid)/patients/$(userId));
+    }
+
+    // 擁有者或照護者皆可存取
+    function isOwnerOrCaregiver(userId) {
+      return isOwner(userId) || isCaregiver(userId);
+    }
+
+    // ===== 用戶個人資料 =====
+    match /users/{userId} {
+      allow read: if isOwnerOrCaregiver(userId);
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId);
+      allow delete: if false; // 禁止刪除用戶資料
+
+      // 健康數據子集合
+      match /healthRecords/{recordId} {
+        allow read: if isOwnerOrCaregiver(userId);
+        allow create: if isOwner(userId) &&
+          request.resource.data.keys().hasAll(['timestamp', 'heartRate', 'oxygen']) &&
+          request.resource.data.heartRate is int &&
+          request.resource.data.heartRate >= 0 &&
+          request.resource.data.heartRate <= 300 &&
+          request.resource.data.oxygen is int &&
+          request.resource.data.oxygen >= 0 &&
+          request.resource.data.oxygen <= 100;
+        allow update, delete: if false; // 健康紀錄不可修改或刪除
+      }
+
+      // 跌倒事件子集合
+      match /fallEvents/{eventId} {
+        allow read: if isOwnerOrCaregiver(userId);
+        allow create: if isOwner(userId) &&
+          request.resource.data.keys().hasAll(['timestamp', 'latitude', 'longitude', 'severity']) &&
+          request.resource.data.severity in ['low', 'medium', 'high'];
+        allow update: if isOwnerOrCaregiver(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved', 'resolvedBy', 'resolvedAt']);
+        allow delete: if false;
+      }
+
+      // 位置歷史子集合
+      match /locationHistory/{locationId} {
+        allow read: if isOwnerOrCaregiver(userId);
+        allow create: if isOwner(userId) &&
+          request.resource.data.latitude is number &&
+          request.resource.data.longitude is number;
+        allow update, delete: if false;
+      }
+
+      // 用藥設定子集合
+      match /medications/{medId} {
+        allow read: if isOwnerOrCaregiver(userId);
+        allow write: if isOwnerOrCaregiver(userId);
+      }
+
+      // 地理圍欄設定
+      match /geofenceSettings/{settingId} {
+        allow read: if isOwnerOrCaregiver(userId);
+        allow write: if isOwnerOrCaregiver(userId) &&
+          request.resource.data.radiusMeters > 0 &&
+          request.resource.data.radiusMeters <= 10000;
+      }
+    }
+
+    // ===== 照護者 =====
+    match /caregivers/{caregiverId} {
+      allow read: if isOwner(caregiverId);
+      allow write: if isOwner(caregiverId);
+
+      match /patients/{patientId} {
+        allow read: if isOwner(caregiverId);
+        allow write: if isOwner(caregiverId);
+      }
+    }
+
+    // ===== 系統警報（僅 Cloud Functions 可寫入）=====
+    match /alerts/{alertId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || isCaregiver(resource.data.userId));
+      allow write: if false; // 只允許 Cloud Functions 透過 Admin SDK 寫入
+    }
+
+    // ===== 通知紀錄 =====
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.targetUserId == request.auth.uid);
+      allow update: if isAuthenticated() &&
+        resource.data.targetUserId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow create, delete: if false; // 只允許 Cloud Functions 寫入
+    }
+  }
+}

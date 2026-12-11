@@ -1,0 +1,149 @@
+{
+  "users": {
+    "U001": {
+      "profile": {
+        "name": "王大明",
+        "age": 78,
+        "gender": "male",
+        "emergencyContact": "+886912345678",
+        "emergencyContactName": "王小華",
+        "bloodType": "A+",
+        "medicalConditions": ["高血壓", "糖尿病"],
+        "createdAt": "2026-01-15 08:00:00"
+      },
+      "healthData": {
+        "rec_20260524_103000": {
+          "userId": "U001",
+          "timestamp": "2026-05-24 10:30:00",
+          "heartRate": 78,
+          "oxygen": 97,
+          "steps": 3200,
+          "bodyTemperature": 36.5,
+          "fallDetected": false,
+          "batteryLevel": 85
+        },
+        "rec_20260524_110000": {
+          "userId": "U001",
+          "timestamp": "2026-05-24 11:00:00",
+          "heartRate": 125,
+          "oxygen": 93,
+          "steps": 3450,
+          "bodyTemperature": 36.7,
+          "fallDetected": true,
+          "batteryLevel": 82
+        }
+      },
+      "location": {
+        "latitude": 25.0330,
+        "longitude": 121.5654,
+        "altitude": 15.2,
+        "accuracy": 5.0,
+        "timestamp": "2026-05-24 10:30:00"
+      },
+      "fallEvents": {
+        "fall_20260524_110000": {
+          "timestamp": "2026-05-24 11:00:00",
+          "latitude": 25.0335,
+          "longitude": 121.5660,
+          "severity": "high",
+          "accelerationPeak": 4.2,
+          "resolved": false,
+          "resolvedBy": null,
+          "resolvedAt": null,
+          "notificationSent": true
+        }
+      },
+      "medications": {
+        "med_001": {
+          "name": "降血壓藥 Amlodipine",
+          "dosage": "5mg",
+          "schedule": "08:00",
+          "frequency": "daily",
+          "notes": "飯後服用",
+          "active": true
+        },
+        "med_002": {
+          "name": "降血糖藥 Metformin",
+          "dosage": "500mg",
+          "schedule": "08:00,18:00",
+          "frequency": "twice_daily",
+          "notes": "隨餐服用",
+          "active": true
+        }
+      },
+      "geofence": {
+        "centerLat": 25.0330,
+        "centerLng": 121.5654,
+        "radiusMeters": 500,
+        "label": "住家周邊",
+        "enabled": true
+      }
+    }
+  },
+
+  "caregivers": {
+    "CG001": {
+      "profile": {
+        "name": "王小華",
+        "phone": "+886912345678",
+        "relationship": "son",
+        "fcmToken": "dK8x...device_token_here"
+      },
+      "patients": {
+        "U001": true,
+        "U003": true
+      }
+    }
+  },
+
+  "alerts": {
+    "U001": {
+      "alert_20260524_110001": {
+        "type": "fall",
+        "userId": "U001",
+        "timestamp": "2026-05-24 11:00:01",
+        "message": "偵測到跌倒事件！位置：25.0335, 121.5660",
+        "severity": "high",
+        "acknowledged": false,
+        "location": {
+          "latitude": 25.0335,
+          "longitude": 121.5660
+        }
+      },
+      "alert_20260524_103001": {
+        "type": "health_anomaly",
+        "userId": "U001",
+        "timestamp": "2026-05-24 10:30:01",
+        "message": "心率異常：125 bpm（正常範圍：60-100）",
+        "severity": "medium",
+        "acknowledged": false,
+        "details": {
+          "metric": "heartRate",
+          "value": 125,
+          "normalRange": { "min": 60, "max": 100 }
+        }
+      }
+    }
+  },
+
+  "notifications": {
+    "U001": {
+      "notif_001": {
+        "type": "medication_reminder",
+        "targetUserId": "U001",
+        "timestamp": "2026-05-24 08:00:00",
+        "title": "用藥提醒",
+        "body": "請記得服用：降血壓藥 Amlodipine 5mg、降血糖藥 Metformin 500mg",
+        "read": false
+      },
+      "notif_002": {
+        "type": "geofence_violation",
+        "targetUserId": "U001",
+        "timestamp": "2026-05-24 09:15:00",
+        "title": "地理圍欄警報",
+        "body": "用戶已離開安全區域（住家周邊 500m）",
+        "read": true
+      }
+    }
+  }
+}

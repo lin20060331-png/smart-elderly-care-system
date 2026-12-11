@@ -1,0 +1,38 @@
+# ---- Secrets / local config (never commit real keys) ----
+.env
+*.env
+google-services.json
+GoogleService-Info.plist
+serviceAccountKey*.json
+*-firebase-adminsdk-*.json
+
+# ---- Flutter / Dart ----
+flutter_app/.dart_tool/
+flutter_app/.flutter-plugins
+flutter_app/.flutter-plugins-dependencies
+flutter_app/build/
+flutter_app/.packages
+flutter_app/pubspec.lock
+
+# ---- Node / Cloud Functions ----
+node_modules/
+firebase/.firebase/
+firebase-debug.log
+
+# ---- Python / AI model ----
+__pycache__/
+*.pyc
+venv/
+.venv/
+ai_model/fall_detection_model/
+ai_model/*.tflite
+ai_model/*.npz
+
+# ---- Arduino / ESP32 build output ----
+esp32/**/build/
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
