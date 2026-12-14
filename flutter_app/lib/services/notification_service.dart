@@ -1,23 +1,30 @@
-/// 通知服务 - 本地通知与推送通知处理
+/// 通知服務 - 本機通知與 FCM 推播處理
 library;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import '../config/app_config.dart';
+import 'auth_service.dart';
+import 'firebase_service.dart';
 
 class NotificationService {
-  // 单例模式
+  // 單例模式
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
+
+  /// 全域導覽鍵，讓點選通知時可切換到對應頁面（由 MaterialApp 使用）
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
 
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   final FirebaseMessaging _firebaseMessaging = FirebaseMessaging.instance;
 
-  /// 初始化通知服务
+  /// 初始化通知服務（須在 Firebase 初始化與匿名登入之後呼叫）
   Future<void> initialize() async {
-    // 初始化本地通知
+    // 初始化本機通知
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     const iosSettings = DarwinInitializationSettings(
@@ -35,60 +42,60 @@ class NotificationService {
       onDidReceiveNotificationResponse: _onNotificationTap,
     );
 
-    // 创建通知渠道（Android）
+    // 建立通知頻道（Android）
     await _createNotificationChannels();
 
-    // 请求推送通知权限
-    await _requestPermissions();
+    // 請求推播權限並註冊 FCM token
+    await _requestPermissionsAndRegisterToken();
 
-    // 配置 Firebase 推送消息处理
-    _configureFirebaseMessaging();
+    // 設定 FCM 訊息處理
+    await _configureFirebaseMessaging();
   }
 
-  /// 创建 Android 通知渠道
+  /// 建立 Android 通知頻道
   Future<void> _createNotificationChannels() async {
     final androidPlugin =
         _localNotifications.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
 
     if (androidPlugin != null) {
-      // 紧急警报渠道 - 最高优先级
+      // 緊急警報頻道 - 最高優先等級
       await androidPlugin.createNotificationChannel(
         const AndroidNotificationChannel(
           AppConfig.NOTIFICATION_CHANNEL_ALERT,
-          '紧急警报',
-          description: '跌倒检测、围栏越界等紧急通知',
+          '緊急警報',
+          description: '跌倒偵測、離開安全圍欄等緊急通知',
           importance: Importance.max,
           playSound: true,
           enableVibration: true,
         ),
       );
 
-      // 用药提醒渠道
+      // 用藥提醒頻道
       await androidPlugin.createNotificationChannel(
         const AndroidNotificationChannel(
           AppConfig.NOTIFICATION_CHANNEL_REMINDER,
-          '用药提醒',
-          description: '用药和日程提醒',
+          '用藥提醒',
+          description: '用藥與行程提醒',
           importance: Importance.high,
           playSound: true,
         ),
       );
 
-      // 健康监测渠道
+      // 健康監測頻道
       await androidPlugin.createNotificationChannel(
         const AndroidNotificationChannel(
           AppConfig.NOTIFICATION_CHANNEL_HEALTH,
-          '健康监测',
-          description: '健康数据异常提醒',
+          '健康監測',
+          description: '健康資料異常提醒',
           importance: Importance.high,
         ),
       );
     }
   }
 
-  /// 请求通知权限
-  Future<void> _requestPermissions() async {
+  /// 請求通知權限，取得 FCM token 並寫入 caregivers/{uid}
+  Future<void> _requestPermissionsAndRegisterToken() async {
     try {
       await _firebaseMessaging.requestPermission(
         alert: true,
@@ -97,67 +104,84 @@ class NotificationService {
         provisional: false,
       );
 
-      // 获取 FCM token 用于推送
       final token = await _firebaseMessaging.getToken();
       if (token != null) {
-        // 将 token 保存到 Firestore 用于服务端推送
-        _saveFcmToken(token);
+        await _saveFcmToken(token);
       }
 
-      // 监听 token 刷新
+      // token 更新時同步寫回 Firestore
       _firebaseMessaging.onTokenRefresh.listen(_saveFcmToken);
     } catch (e) {
-      // 权限请求失败时静默处理，不影响应用运行
+      // 權限請求或取得 token 失敗時不影響 App 執行
+      debugPrint('FCM 權限或 token 取得失敗: $e');
     }
   }
 
-  /// 保存 FCM Token（可扩展为写入 Firestore）
-  void _saveFcmToken(String token) {
-    // 实际项目中应保存到 Firestore 的用户文档中
-    // FirebaseService().updateFcmToken(userId, token);
+  /// 將 FCM token 寫入 caregivers/{uid}.fcmToken，供 Cloud Functions 推播使用
+  Future<void> _saveFcmToken(String token) async {
+    final uid = AuthService().uid;
+    if (uid == null) {
+      debugPrint('尚未登入，無法儲存 FCM token');
+      return;
+    }
+    try {
+      await FirebaseService().upsertCaregiver(uid, fcmToken: token);
+    } catch (e) {
+      debugPrint('儲存 FCM token 失敗: $e');
+    }
   }
 
-  /// 配置 Firebase 消息处理
-  void _configureFirebaseMessaging() {
-    // 前台收到消息时显示本地通知
+  /// 設定 FCM 訊息處理
+  Future<void> _configureFirebaseMessaging() async {
+    // App 在前景收到訊息時，以本機通知顯示
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       final notification = message.notification;
       if (notification != null) {
         showAlertNotification(
           title: notification.title ?? '新通知',
           body: notification.body ?? '',
+          payload: 'alert',
         );
       }
     });
 
-    // 后台点击通知时的处理
+    // App 在背景時點選推播
     FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-      _handleNotificationNavigation(message.data);
+      _openAlerts();
     });
-  }
 
-  /// 处理通知点击回调
-  void _onNotificationTap(NotificationResponse response) {
-    // 根据 payload 导航到对应页面
-    final payload = response.payload;
-    if (payload != null) {
-      _handlePayloadNavigation(payload);
+    // App 由推播啟動（原本已關閉）
+    try {
+      final initial = await _firebaseMessaging.getInitialMessage();
+      if (initial != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openAlerts());
+      }
+    } catch (e) {
+      debugPrint('讀取啟動推播失敗: $e');
     }
   }
 
-  /// 根据通知数据导航
-  void _handleNotificationNavigation(Map<String, dynamic> data) {
-    // 可根据 data 中的 type 字段跳转到对应页面
+  /// 點選本機通知的回呼
+  void _onNotificationTap(NotificationResponse response) {
+    switch (response.payload) {
+      case 'reminder':
+        navigatorKey.currentState?.pushNamed('/reminders');
+        break;
+      case 'health':
+        navigatorKey.currentState?.pushNamed('/health');
+        break;
+      default:
+        _openAlerts();
+    }
   }
 
-  /// 根据 payload 导航
-  void _handlePayloadNavigation(String payload) {
-    // 解析 payload 跳转到对应页面
+  void _openAlerts() {
+    navigatorKey.currentState?.pushNamed('/alerts');
   }
 
-  // ==================== 公开方法：发送各类通知 ====================
+  // ==================== 公開方法：發送各類通知 ====================
 
-  /// 发送紧急警报通知（跌倒、SOS 等）
+  /// 發送緊急警報通知（跌倒、SOS 等）
   Future<void> showAlertNotification({
     required String title,
     required String body,
@@ -165,20 +189,19 @@ class NotificationService {
   }) async {
     const androidDetails = AndroidNotificationDetails(
       AppConfig.NOTIFICATION_CHANNEL_ALERT,
-      '紧急警报',
-      channelDescription: '跌倒检测、围栏越界等紧急通知',
+      '緊急警報',
+      channelDescription: '跌倒偵測、離開安全圍欄等緊急通知',
       importance: Importance.max,
       priority: Priority.max,
       playSound: true,
       enableVibration: true,
-      fullScreenIntent: true, // 全屏提示，确保用户注意
     );
 
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      interruptionLevel: InterruptionLevel.critical,
+      interruptionLevel: InterruptionLevel.timeSensitive,
     );
 
     const details = NotificationDetails(
@@ -195,7 +218,7 @@ class NotificationService {
     );
   }
 
-  /// 发送用药提醒通知
+  /// 發送用藥提醒通知
   Future<void> showReminderNotification({
     required int id,
     required String title,
@@ -204,8 +227,8 @@ class NotificationService {
   }) async {
     const androidDetails = AndroidNotificationDetails(
       AppConfig.NOTIFICATION_CHANNEL_REMINDER,
-      '用药提醒',
-      channelDescription: '用药和日程提醒',
+      '用藥提醒',
+      channelDescription: '用藥與行程提醒',
       importance: Importance.high,
       priority: Priority.high,
       playSound: true,
@@ -226,7 +249,7 @@ class NotificationService {
         payload: payload ?? 'reminder');
   }
 
-  /// 发送健康异常通知
+  /// 發送健康異常通知
   Future<void> showHealthNotification({
     required String title,
     required String body,
@@ -234,8 +257,8 @@ class NotificationService {
   }) async {
     const androidDetails = AndroidNotificationDetails(
       AppConfig.NOTIFICATION_CHANNEL_HEALTH,
-      '健康监测',
-      channelDescription: '健康数据异常提醒',
+      '健康監測',
+      channelDescription: '健康資料異常提醒',
       importance: Importance.high,
       priority: Priority.high,
     );

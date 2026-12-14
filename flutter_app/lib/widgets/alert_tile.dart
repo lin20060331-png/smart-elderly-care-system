@@ -1,4 +1,4 @@
-/// 警报列表项组件 - 展示单条警报信息
+/// 警報列表項目元件 - 顯示單則警報資訊
 library;
 
 import 'package:flutter/material.dart';
@@ -17,7 +17,7 @@ class AlertTile extends StatelessWidget {
     this.onResolve,
   });
 
-  /// 根据警报类型返回对应图标
+  /// 依警報類型回傳對應圖示
   IconData _getAlertIcon() {
     switch (alert.type) {
       case AlertType.fall:
@@ -35,7 +35,7 @@ class AlertTile extends StatelessWidget {
     }
   }
 
-  /// 根据严重程度返回颜色
+  /// 依嚴重程度回傳顏色
   Color _getSeverityColor() {
     switch (alert.severity) {
       case AlertSeverity.critical:
@@ -49,21 +49,21 @@ class AlertTile extends StatelessWidget {
     }
   }
 
-  /// 警报类型中文名
+  /// 警報類型中文名稱
   String _getAlertTypeName() {
     switch (alert.type) {
       case AlertType.fall:
-        return '跌倒检测';
+        return '跌倒偵測';
       case AlertType.geofenceExit:
-        return '围栏越界';
+        return '圍欄越界';
       case AlertType.abnormalHeartRate:
-        return '心率异常';
+        return '心率異常';
       case AlertType.lowSpO2:
         return '血氧偏低';
       case AlertType.sos:
-        return '紧急求助';
+        return '緊急求助';
       case AlertType.other:
-        return '其他警报';
+        return '其他警報';
     }
   }
 
@@ -84,7 +84,7 @@ class AlertTile extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            // 未读消息左侧显示彩色条
+            // 未讀訊息左側顯示彩色條
             border: alert.isRead
                 ? null
                 : Border(
@@ -93,7 +93,7 @@ class AlertTile extends StatelessWidget {
           ),
           child: Row(
             children: [
-              // 警报类型图标
+              // 警報類型圖示
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
@@ -103,14 +103,14 @@ class AlertTile extends StatelessWidget {
                 child: Icon(_getAlertIcon(), color: severityColor, size: 24),
               ),
               const SizedBox(width: 12),
-              // 警报内容
+              // 警報內容
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        // 警报类型标签
+                        // 警報類型標籤
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -141,7 +141,7 @@ class AlertTile extends StatelessWidget {
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: const Text(
-                              '已处理',
+                              '已處理',
                               style: TextStyle(
                                 fontSize: 10,
                                 color: Colors.green,
@@ -152,7 +152,7 @@ class AlertTile extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    // 标题
+                    // 標題
                     Text(
                       alert.title,
                       style: theme.textTheme.titleSmall?.copyWith(
@@ -161,7 +161,7 @@ class AlertTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    // 消息内容
+                    // 訊息內容
                     Text(
                       alert.message,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -171,7 +171,7 @@ class AlertTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
-                    // 时间
+                    // 時間
                     Text(
                       timeFormat.format(alert.createdAt),
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -182,13 +182,13 @@ class AlertTile extends StatelessWidget {
                   ],
                 ),
               ),
-              // 处理按钮
+              // 處理按鈕
               if (!alert.isResolved && onResolve != null)
                 IconButton(
                   onPressed: onResolve,
                   icon: const Icon(Icons.check_circle_outline),
                   color: Colors.green,
-                  tooltip: '标记已处理',
+                  tooltip: '標記已處理',
                 ),
             ],
           ),

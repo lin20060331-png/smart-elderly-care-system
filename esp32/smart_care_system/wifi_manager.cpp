@@ -8,6 +8,7 @@
 #include "config.h"
 #include <WiFi.h>
 #include <time.h>
+#include <sys/time.h>
 
 // 上次嘗試重連的時間（用於非阻塞式重連）
 static unsigned long lastReconnectAttemptMs = 0;
@@ -79,26 +80,12 @@ bool wifiReconnect() {
 
   Serial.println("[WiFi] 嘗試重新連線...");
 
-  // 斷開現有連線
+  // 斷開現有連線並重新開始連線（不等待結果，避免阻塞 IMU / 心率取樣）
+  // 連線結果由下一次 wifiIsConnected() 判斷；連上後主程式會重新啟動 NTP 同步
   WiFi.disconnect();
-  delay(100);
-
-  // 重新連線
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-  // 短暫等待（非完全阻塞，最多等 3 秒）
-  unsigned long waitStart = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - waitStart < 3000) {
-    delay(100);
-  }
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("[WiFi] 重連成功");
-    return true;
-  }
-
-  Serial.println("[WiFi] 重連失敗，稍後再試");
-  return false;
+  return (WiFi.status() == WL_CONNECTED);
 }
 
 void wifiEnsureConnection() {
@@ -115,29 +102,34 @@ String wifiGetIP() {
 }
 
 void wifiInitTime() {
-  // 使用 NTP 同步系統時間（UTC+8 台灣時區）
+  // 啟動 NTP 背景同步（UTC+8 台灣時區），非阻塞：
+  // SNTP 會在背景完成同步，之後以 wifiIsTimeSynced() 判斷
   configTime(NTP_GMT_OFFSET_SEC, NTP_DAYLIGHT_OFFSET_SEC, NTP_SERVER);
-  Serial.println("[WiFi] NTP 時間同步中...");
+  Serial.println("[WiFi] 已啟動 NTP 時間同步（背景進行）");
+}
 
-  // 等待時間同步（最多 10 秒）
-  struct tm timeInfo;
-  int retries = 0;
-  while (!getLocalTime(&timeInfo) && retries < 10) {
-    delay(1000);
-    retries++;
-  }
+bool wifiIsTimeSynced() {
+  // 未同步前系統時間從 1970 年起算，遠小於門檻值
+  return (time(nullptr) > (time_t)NTP_VALID_EPOCH_SEC);
+}
 
-  if (retries < 10) {
-    Serial.println("[WiFi] NTP 時間同步成功");
-    Serial.printf("[WiFi] 目前時間：%s\n", wifiGetFormattedTime().c_str());
-  } else {
-    Serial.println("[WiFi] NTP 時間同步失敗");
+uint64_t wifiGetEpochMs() {
+  if (!wifiIsTimeSynced()) {
+    return 0; // 尚未同步
   }
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  return (uint64_t)tv.tv_sec * 1000ULL + (uint64_t)(tv.tv_usec / 1000);
 }
 
 String wifiGetFormattedTime() {
+  if (!wifiIsTimeSynced()) {
+    return "時間未同步";
+  }
+
+  // 第二個參數 0：不等待（預設會阻塞最多 5 秒）
   struct tm timeInfo;
-  if (!getLocalTime(&timeInfo)) {
+  if (!getLocalTime(&timeInfo, 0)) {
     return "時間未同步";
   }
 

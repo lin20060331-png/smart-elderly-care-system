@@ -1,7 +1,9 @@
-/// 警报历史页面 - 展示所有紧急通知记录
+/// 警報紀錄頁面 - 顯示所有緊急通知紀錄
 library;
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../config/app_config.dart';
 import '../models/user_data.dart';
 import '../services/firebase_service.dart';
 import '../widgets/alert_tile.dart';
@@ -15,41 +17,56 @@ class AlertHistoryScreen extends StatefulWidget {
 
 class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
   final FirebaseService _firebaseService = FirebaseService();
-  static const String _demoUserId = 'demo_user_001';
 
   AlertType? _filterType;
+
+  // 只建立一次資料流，避免切換篩選時重新訂閱造成畫面閃爍
+  late Stream<List<AlertRecord>> _alertsStream =
+      _firebaseService.streamAlerts(AppConfig.ELDER_ID);
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('警报历史'),
+        title: const Text('警報紀錄'),
         actions: [
-          // 筛选按钮
-          PopupMenuButton<AlertType?>(
+          // 篩選按鈕
+          // 以字串作為選項值：值為 null 的選項會被視為「取消」而不觸發 onSelected
+          PopupMenuButton<String>(
             icon: const Icon(Icons.filter_list),
-            tooltip: '筛选类型',
-            onSelected: (type) {
-              setState(() => _filterType = type);
+            tooltip: '篩選類型',
+            onSelected: (value) {
+              setState(() {
+                _filterType = value == 'all'
+                    ? null
+                    : AlertType.values.firstWhere(
+                        (t) => t.name == value,
+                        orElse: () => AlertType.other,
+                      );
+              });
             },
             itemBuilder: (context) => [
-              const PopupMenuItem(value: null, child: Text('全部')),
-              const PopupMenuItem(
-                  value: AlertType.fall, child: Text('跌倒检测')),
-              const PopupMenuItem(
-                  value: AlertType.geofenceExit, child: Text('围栏越界')),
-              const PopupMenuItem(
-                  value: AlertType.abnormalHeartRate, child: Text('心率异常')),
-              const PopupMenuItem(
-                  value: AlertType.lowSpO2, child: Text('血氧偏低')),
-              const PopupMenuItem(
-                  value: AlertType.sos, child: Text('紧急求助')),
+              const PopupMenuItem(value: 'all', child: Text('全部')),
+              PopupMenuItem(
+                  value: AlertType.fall.name, child: const Text('跌倒偵測')),
+              PopupMenuItem(
+                  value: AlertType.geofenceExit.name,
+                  child: const Text('離開安全圍欄')),
+              PopupMenuItem(
+                  value: AlertType.abnormalHeartRate.name,
+                  child: const Text('心率異常')),
+              PopupMenuItem(
+                  value: AlertType.lowSpO2.name, child: const Text('血氧偏低')),
+              PopupMenuItem(
+                  value: AlertType.sos.name, child: const Text('緊急求助')),
+              PopupMenuItem(
+                  value: AlertType.other.name, child: const Text('其他')),
             ],
           ),
         ],
       ),
       body: StreamBuilder<List<AlertRecord>>(
-        stream: _firebaseService.streamAlerts(_demoUserId),
+        stream: _alertsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -62,11 +79,14 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                 children: [
                   const Icon(Icons.error_outline, size: 48, color: Colors.red),
                   const SizedBox(height: 16),
-                  Text('加载失败: ${snapshot.error}'),
+                  Text('載入失敗：${snapshot.error}'),
                   const SizedBox(height: 16),
                   ElevatedButton(
-                    onPressed: () => setState(() {}),
-                    child: const Text('重试'),
+                    onPressed: () => setState(() {
+                      _alertsStream =
+                          _firebaseService.streamAlerts(AppConfig.ELDER_ID);
+                    }),
+                    child: const Text('重試'),
                   ),
                 ],
               ),
@@ -75,7 +95,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
 
           var alerts = snapshot.data ?? [];
 
-          // 应用筛选
+          // 套用篩選
           if (_filterType != null) {
             alerts = alerts.where((a) => a.type == _filterType).toList();
           }
@@ -89,7 +109,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                       size: 80, color: Colors.grey[300]),
                   const SizedBox(height: 16),
                   Text(
-                    _filterType != null ? '该类型暂无警报记录' : '暂无警报记录',
+                    _filterType != null ? '此類型沒有警報紀錄' : '目前沒有警報紀錄',
                     style: TextStyle(fontSize: 16, color: Colors.grey[500]),
                   ),
                 ],
@@ -97,13 +117,13 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
             );
           }
 
-          // 统计信息
+          // 統計資訊
           final unreadCount = alerts.where((a) => !a.isRead).length;
           final unresolvedCount = alerts.where((a) => !a.isResolved).length;
 
           return Column(
             children: [
-              // 统计栏
+              // 統計欄
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -114,15 +134,15 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _buildStatItem('总计', alerts.length.toString(), Colors.grey),
+                    _buildStatItem('總計', alerts.length.toString(), Colors.grey),
                     _buildStatItem(
-                        '未读', unreadCount.toString(), Colors.orange),
+                        '未讀', unreadCount.toString(), Colors.orange),
                     _buildStatItem(
-                        '待处理', unresolvedCount.toString(), Colors.red),
+                        '待處理', unresolvedCount.toString(), Colors.red),
                   ],
                 ),
               ),
-              // 警报列表
+              // 警報列表
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -132,7 +152,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                     return AlertTile(
                       alert: alert,
                       onTap: () {
-                        // 点击时标记已读
+                        // 點選時標記為已讀
                         if (!alert.isRead) {
                           _firebaseService.markAlertRead(alert.id);
                         }
@@ -141,7 +161,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                       onResolve: () {
                         _firebaseService.resolveAlert(alert.id);
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('警报已标记为已处理')),
+                          const SnackBar(content: Text('警報已標記為已處理')),
                         );
                       },
                     );
@@ -155,7 +175,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
     );
   }
 
-  /// 统计项组件
+  /// 統計項目元件
   Widget _buildStatItem(String label, String value, Color color) {
     return Column(
       children: [
@@ -172,7 +192,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
     );
   }
 
-  /// 警报详情弹窗
+  /// 警報詳細資訊
   void _showAlertDetail(BuildContext context, AlertRecord alert) {
     showModalBottomSheet(
       context: context,
@@ -225,7 +245,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                   const Icon(Icons.access_time, size: 16, color: Colors.grey),
                   const SizedBox(width: 4),
                   Text(
-                    alert.createdAt.toString().substring(0, 19),
+                    DateFormat('yyyy/MM/dd HH:mm:ss').format(alert.createdAt),
                     style: const TextStyle(color: Colors.grey),
                   ),
                 ],
@@ -239,7 +259,7 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
                       _firebaseService.resolveAlert(alert.id);
                       Navigator.pop(ctx);
                     },
-                    child: const Text('标记已处理'),
+                    child: const Text('標記已處理'),
                   ),
                 ),
             ],

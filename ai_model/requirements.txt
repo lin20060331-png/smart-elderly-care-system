@@ -1,3 +1,4 @@
-tensorflow>=2.12.0
-numpy>=1.23.0
-scikit-learn>=1.2.0
+# 需使用 Python 3.9 ~ 3.12（TensorFlow 2.15 ~ 2.19 的官方支援範圍）
+tensorflow>=2.15,<2.20
+numpy>=1.23,<2.2
+scikit-learn>=1.2,<1.7

@@ -1,9 +1,13 @@
 /*
  * fall_detection.cpp - 跌倒偵測模組實作
  *
- * 兩階段偵測流程：
- * 1. 閾值篩選：計算合成加速度，超過 FALL_THRESHOLD_G 即為疑似跌倒
- * 2. AI 確認：將 IMU 六軸資料送入 TFLite 模型推論，信心度超過門檻即確認
+ * 兩階段偵測流程（以 50 Hz 持續取樣，非阻塞）：
+ * 1. 閾值篩選：合成加速度超過 FALL_THRESHOLD_G 或合成角速度超過
+ *    FALL_GYRO_THRESHOLD_DPS 即為疑似跌倒，之後再收集 FALL_POST_IMPACT_SAMPLES 筆資料
+ * 2. 確認：
+ *    - AI 模式：將最近 50 筆 × 6 軸資料（m/s²、度/秒，Z-score 標準化）送入
+ *      TFLite 模型推論，信心度超過門檻即確認
+ *    - 閾值模式（無模型時）：衝擊後若接近靜止（≈1g），判定為跌倒
  *
  * 同時包含簡易計步器功能
  */
@@ -11,41 +15,59 @@
 #include "fall_detection.h"
 #include "config.h"
 #include <Wire.h>
+#include <math.h>
 
-// ==================== TFLite 相關引入 ====================
-// 注意：需安裝 TensorFlowLite_ESP32 函式庫
-#include <TensorFlowLite_ESP32.h>
-#include "tensorflow/lite/micro/all_ops_resolver.h"
-#include "tensorflow/lite/micro/micro_interpreter.h"
-#include "tensorflow/lite/schema/schema_generated.h"
+// ==================== TFLite 模型（自動偵測） ====================
+// fall_detection_model.h 由 ai_model/convert_to_header.py 產生，
+// 內含 fall_detection_model[]、fall_detection_model_len、
+// fall_detection_scaler_mean[]、fall_detection_scaler_std[]。
+// 找不到時停用 AI，不需安裝 TensorFlowLite_ESP32 也能編譯。
+#if defined(__has_include)
+  #if __has_include("fall_detection_model.h")
+    #define FALL_ML_ENABLED 1
+  #endif
+#endif
+#ifndef FALL_ML_ENABLED
+  #define FALL_ML_ENABLED 0
+#endif
 
-// ==================== TFLite 模型資料（佔位符） ====================
-// 實際部署時，將訓練好的 .tflite 模型轉換為 C 陣列後替換此處
-// 使用 xxd -i model.tflite > model_data.h 產生
-// 以下為一個極簡的佔位模型（無效，僅示意結構）
-alignas(16) static const unsigned char fallModelData[] = {
-  // ===== 佔位符：請替換為實際的 TFLite 模型二進位資料 =====
-  // 模型輸入：6 個浮點數（ax, ay, az, gx, gy, gz）
-  // 模型輸出：1 個浮點數（跌倒機率 0~1）
-  //
-  // 產生方式：
-  //   1. 使用 Python + TensorFlow 訓練跌倒偵測模型
-  //   2. 轉換為 TFLite：converter = tf.lite.TFLiteConverter.from_saved_model(...)
-  //   3. 量化：converter.optimizations = [tf.lite.Optimize.DEFAULT]
-  //   4. 匯出：open("model.tflite","wb").write(converter.convert())
-  //   5. 轉 C 陣列：xxd -i model.tflite > model_data.h
-  0x00  // 佔位位元組
-};
-static const unsigned int fallModelDataLen = sizeof(fallModelData);
+#if FALL_ML_ENABLED
+  #include "fall_detection_model.h"
+  // 注意：需安裝 TensorFlowLite_ESP32 函式庫
+  #include <TensorFlowLite_ESP32.h>
+  #include "tensorflow/lite/micro/all_ops_resolver.h"
+  #include "tensorflow/lite/micro/micro_error_reporter.h"
+  #include "tensorflow/lite/micro/micro_interpreter.h"
+  #include "tensorflow/lite/schema/schema_generated.h"
+
+  static_assert(FALL_MODEL_WINDOW_SIZE == TFLITE_WINDOW_SIZE,
+                "模型窗口大小與 config.h 的 TFLITE_WINDOW_SIZE 不一致");
+  static_assert(FALL_MODEL_NUM_AXES == TFLITE_NUM_AXES,
+                "模型軸數與 config.h 的 TFLITE_NUM_AXES 不一致");
+  static_assert(FALL_MODEL_INPUT_SIZE == TFLITE_INPUT_SIZE,
+                "模型輸入大小與 config.h 的 TFLITE_INPUT_SIZE 不一致");
 
 // ==================== TFLite 推論用變數 ====================
+static tflite::MicroErrorReporter tflErrorReporter;
 static tflite::AllOpsResolver tflResolver;
 static const tflite::Model *tflModel = nullptr;
 static tflite::MicroInterpreter *tflInterpreter = nullptr;
 static TfLiteTensor *tflInputTensor = nullptr;
 static TfLiteTensor *tflOutputTensor = nullptr;
-static uint8_t tflArena[TFLITE_ARENA_SIZE] __attribute__((aligned(16)));
+alignas(16) static uint8_t tflArena[TFLITE_ARENA_SIZE];
+#endif // FALL_ML_ENABLED
+
 static bool tflModelLoaded = false;
+
+// ==================== IMU 環形緩衝區（模型輸入單位） ====================
+// 每筆：ax, ay, az（m/s²）, gx, gy, gz（度/秒）
+static float imuBuffer[TFLITE_WINDOW_SIZE][TFLITE_NUM_AXES];
+static uint16_t bufHead = 0;   // 下一筆寫入位置（緩衝區滿時即為最舊一筆）
+static uint16_t bufCount = 0;  // 目前已存筆數
+
+// ==================== 跌倒確認狀態機 ====================
+static int16_t pendingSamples = -1;  // -1：閒置；>=0：閾值觸發後剩餘待收集筆數
+static float peakImpactG = 0.0f;     // 觸發後的最大加速度（g）
 
 // ==================== 計步器變數 ====================
 static uint32_t stepCount = 0;
@@ -54,6 +76,8 @@ static float prevMagnitude = 1.0f; // 上一次合成加速度
 
 // ==================== MPU6050 暫存器定義 ====================
 #define MPU6050_REG_PWR_MGMT_1   0x6B
+#define MPU6050_REG_SMPLRT_DIV   0x19
+#define MPU6050_REG_CONFIG       0x1A
 #define MPU6050_REG_ACCEL_CONFIG 0x1C
 #define MPU6050_REG_GYRO_CONFIG  0x1B
 #define MPU6050_REG_ACCEL_XOUT_H 0x3B
@@ -70,8 +94,9 @@ static bool mpuWriteRegister(uint8_t reg, uint8_t value) {
 
 // 初始化 TFLite 模型
 static void initTfLiteModel() {
-  // 載入模型
-  tflModel = tflite::GetModel(fallModelData);
+#if FALL_ML_ENABLED
+  // 載入模型（fall_detection_model[] 來自自動產生的標頭檔）
+  tflModel = tflite::GetModel(fall_detection_model);
   if (tflModel == nullptr) {
     Serial.println("[跌倒偵測] TFLite 模型載入失敗，僅使用閾值偵測");
     return;
@@ -79,19 +104,19 @@ static void initTfLiteModel() {
 
   // 驗證模型版本
   if (tflModel->version() != TFLITE_SCHEMA_VERSION) {
-    Serial.printf("[跌倒偵測] TFLite 模型版本不符：期望 %d，實際 %d\n",
-                  TFLITE_SCHEMA_VERSION, tflModel->version());
+    Serial.printf("[跌倒偵測] TFLite 模型版本不符：期望 %d，實際 %d，僅使用閾值偵測\n",
+                  (int)TFLITE_SCHEMA_VERSION, (int)tflModel->version());
     return;
   }
 
   // 建立推論器
   static tflite::MicroInterpreter staticInterpreter(
-    tflModel, tflResolver, tflArena, TFLITE_ARENA_SIZE);
+    tflModel, tflResolver, tflArena, TFLITE_ARENA_SIZE, &tflErrorReporter);
   tflInterpreter = &staticInterpreter;
 
   // 配置張量記憶體
   if (tflInterpreter->AllocateTensors() != kTfLiteOk) {
-    Serial.println("[跌倒偵測] TFLite 張量配置失敗");
+    Serial.println("[跌倒偵測] TFLite 張量配置失敗（請加大 TFLITE_ARENA_SIZE），僅使用閾值偵測");
     tflInterpreter = nullptr;
     return;
   }
@@ -99,25 +124,62 @@ static void initTfLiteModel() {
   // 取得輸入/輸出張量指標
   tflInputTensor = tflInterpreter->input(0);
   tflOutputTensor = tflInterpreter->output(0);
-  tflModelLoaded = true;
 
-  Serial.println("[跌倒偵測] TFLite 模型載入成功");
-}
-
-// 使用 AI 模型推論跌倒機率
-static float runTfLiteInference(const ImuData &data) {
-  if (!tflModelLoaded || tflInterpreter == nullptr) {
-    // 模型不可用，回傳 -1 表示無法推論
-    return -1.0f;
+  // 檢查輸入/輸出格式（必須為 float32、300 個輸入）
+  if (tflInputTensor == nullptr || tflOutputTensor == nullptr ||
+      tflInputTensor->type != kTfLiteFloat32 ||
+      tflOutputTensor->type != kTfLiteFloat32 ||
+      tflInputTensor->bytes != TFLITE_INPUT_SIZE * sizeof(float)) {
+    Serial.println("[跌倒偵測] TFLite 模型輸入/輸出格式不符（需 float32 × 300），僅使用閾值偵測");
+    tflInterpreter = nullptr;
+    return;
   }
 
-  // 將六軸數據填入輸入張量
-  tflInputTensor->data.f[0] = data.ax;
-  tflInputTensor->data.f[1] = data.ay;
-  tflInputTensor->data.f[2] = data.az;
-  tflInputTensor->data.f[3] = data.gx;
-  tflInputTensor->data.f[4] = data.gy;
-  tflInputTensor->data.f[5] = data.gz;
+  tflModelLoaded = true;
+  Serial.printf("[跌倒偵測] TFLite 模型載入成功（模型 %u bytes，arena %u bytes）\n",
+                (unsigned)fall_detection_model_len, (unsigned)TFLITE_ARENA_SIZE);
+#else
+  tflModelLoaded = false;
+  Serial.println("[跌倒偵測] 找不到 fall_detection_model.h，AI 模型已停用，僅使用閾值偵測");
+  Serial.println("[跌倒偵測] 請執行 ai_model/train_fall_detection.py 產生模型標頭檔後重新編譯");
+#endif
+}
+
+// 將一筆 IMU 資料存入環形緩衝區（轉換為模型使用的單位）
+static void pushImuSample(const ImuData &data) {
+  float *slot = imuBuffer[bufHead];
+  slot[0] = data.ax * GRAVITY_MS2;  // g → m/s²
+  slot[1] = data.ay * GRAVITY_MS2;
+  slot[2] = data.az * GRAVITY_MS2;
+  slot[3] = data.gx;                // 度/秒（與訓練相同）
+  slot[4] = data.gy;
+  slot[5] = data.gz;
+
+  bufHead = (bufHead + 1) % TFLITE_WINDOW_SIZE;
+  if (bufCount < TFLITE_WINDOW_SIZE) bufCount++;
+}
+
+// 使用 AI 模型推論跌倒機率（以緩衝區中最近 50 筆資料）
+static float runTfLiteInference() {
+#if FALL_ML_ENABLED
+  if (!tflModelLoaded || tflInterpreter == nullptr) {
+    return -1.0f; // 模型不可用
+  }
+  if (bufCount < TFLITE_WINDOW_SIZE) {
+    return -1.0f; // 資料尚未滿一個窗口
+  }
+
+  // 依時間由舊到新展平，並套用訓練時的 Z-score 標準化
+  float *input = tflInputTensor->data.f;
+  int idx = 0;
+  for (int t = 0; t < TFLITE_WINDOW_SIZE; t++) {
+    int slot = (bufHead + t) % TFLITE_WINDOW_SIZE; // bufHead 為最舊一筆
+    for (int k = 0; k < TFLITE_NUM_AXES; k++) {
+      input[idx] = (imuBuffer[slot][k] - fall_detection_scaler_mean[idx]) /
+                   fall_detection_scaler_std[idx];
+      idx++;
+    }
+  }
 
   // 執行推論
   if (tflInterpreter->Invoke() != kTfLiteOk) {
@@ -126,8 +188,28 @@ static float runTfLiteInference(const ImuData &data) {
   }
 
   // 取得輸出（跌倒機率）
-  float confidence = tflOutputTensor->data.f[0];
-  return confidence;
+  return tflOutputTensor->data.f[0];
+#else
+  return -1.0f;
+#endif
+}
+
+// 閾值模式：檢查最近 N 筆資料是否接近靜止（合成加速度 ≈ 1g）
+static bool isStillAfterImpact() {
+  int n = FALL_STILLNESS_SAMPLES;
+  if (n > (int)bufCount) n = bufCount;
+  if (n <= 0) return false;
+
+  float sumDeviation = 0.0f;
+  for (int i = 1; i <= n; i++) {
+    int slot = (bufHead + TFLITE_WINDOW_SIZE - i) % TFLITE_WINDOW_SIZE;
+    float ax = imuBuffer[slot][0] / GRAVITY_MS2;
+    float ay = imuBuffer[slot][1] / GRAVITY_MS2;
+    float az = imuBuffer[slot][2] / GRAVITY_MS2;
+    float mag = sqrtf(ax * ax + ay * ay + az * az);
+    sumDeviation += fabsf(mag - 1.0f);
+  }
+  return (sumDeviation / n) < FALL_STILLNESS_THRESHOLD_G;
 }
 
 // 簡易計步器：偵測加速度波峰
@@ -158,6 +240,10 @@ bool fallDetectionInit() {
     return false;
   }
 
+  // 數位低通濾波 44Hz（DLPF_CFG=3），取樣率 1kHz / (1 + 19) = 50Hz
+  mpuWriteRegister(MPU6050_REG_CONFIG, 0x03);
+  mpuWriteRegister(MPU6050_REG_SMPLRT_DIV, 19);
+
   // 設定加速度量程為 ±8g
   if (!mpuWriteRegister(MPU6050_REG_ACCEL_CONFIG, 0x10)) {
     Serial.println("[跌倒偵測] 加速度量程設定失敗");
@@ -170,11 +256,14 @@ bool fallDetectionInit() {
     return false;
   }
 
-  Serial.println("[跌倒偵測] MPU6050 初始化成功");
+  Serial.printf("[跌倒偵測] MPU6050 初始化成功（取樣率 %d Hz）\n", IMU_SAMPLE_RATE_HZ);
 
   // 初始化 TFLite 模型（失敗不影響閾值偵測）
   initTfLiteModel();
 
+  bufHead = 0;
+  bufCount = 0;
+  pendingSamples = -1;
   stepCount = 0;
   lastStepTimeMs = millis();
   return true;
@@ -185,13 +274,11 @@ bool fallReadImuData(ImuData &data) {
   Wire.beginTransmission(MPU6050_ADDR);
   Wire.write(MPU6050_REG_ACCEL_XOUT_H);
   if (Wire.endTransmission(false) != 0) {
-    Serial.println("[跌倒偵測] I2C 讀取請求失敗");
     return false;
   }
 
   uint8_t bytesReceived = Wire.requestFrom((uint8_t)MPU6050_ADDR, (uint8_t)14);
   if (bytesReceived != 14) {
-    Serial.printf("[跌倒偵測] I2C 資料長度錯誤：期望 14，實際 %d\n", bytesReceived);
     return false;
   }
 
@@ -219,79 +306,74 @@ bool fallReadImuData(ImuData &data) {
 }
 
 FallResult fallDetect() {
-  FallResult result = {false, false, false, 0.0f, 0.0f};
+  FallResult result = {false, false, false, 0.0f, -1.0f};
 
-  // 讀取 IMU 資料
+  // 讀取一筆 IMU 資料
   ImuData imuData;
   if (!fallReadImuData(imuData)) {
     return result; // 讀取失敗，不觸發警報
   }
 
-  // ===== 第一階段：閾值判定 =====
-  // 計算合成加速度大小（向量長度）
-  float accelMag = sqrt(
-    imuData.ax * imuData.ax +
-    imuData.ay * imuData.ay +
-    imuData.az * imuData.az
-  );
-  result.impactMagnitude = accelMag;
+  // 計算合成加速度（g）與合成角速度（度/秒）
+  float accelMag = sqrtf(imuData.ax * imuData.ax +
+                         imuData.ay * imuData.ay +
+                         imuData.az * imuData.az);
+  float gyroMag = sqrtf(imuData.gx * imuData.gx +
+                        imuData.gy * imuData.gy +
+                        imuData.gz * imuData.gz);
 
-  // 更新計步器
+  // 更新計步器與環形緩衝區
   updateStepCounter(accelMag);
+  pushImuSample(imuData);
 
-  // 計算合成角速度大小
-  float gyroMag = sqrt(
-    imuData.gx * imuData.gx +
-    imuData.gy * imuData.gy +
-    imuData.gz * imuData.gz
-  );
+  // ===== 第一階段：閾值判定 =====
+  if (pendingSamples < 0) {
+    if (accelMag > FALL_THRESHOLD_G || gyroMag > FALL_GYRO_THRESHOLD_DPS) {
+      Serial.printf("[跌倒偵測] 閾值觸發！加速度=%.2fg，角速度=%.1f°/s，收集後續資料中...\n",
+                    accelMag, gyroMag);
+      pendingSamples = FALL_POST_IMPACT_SAMPLES;
+      peakImpactG = accelMag;
+    }
+    return result;
+  }
 
-  // 判斷是否超過跌倒閾值
-  // 條件：加速度衝擊超過閾值 或 角速度急速變化超過閾值
-  if (accelMag > FALL_THRESHOLD_G || gyroMag > FALL_GYRO_THRESHOLD_DPS) {
-    result.thresholdTriggered = true;
-    Serial.printf("[跌倒偵測] 閾值觸發！加速度=%.2fg，角速度=%.1f°/s\n",
-                  accelMag, gyroMag);
+  // 觸發後持續收集資料（非阻塞），讓衝擊落在窗口中段
+  if (accelMag > peakImpactG) peakImpactG = accelMag;
+  pendingSamples--;
+  if (pendingSamples > 0) {
+    return result;
+  }
+  pendingSamples = -1;
 
-    // ===== 第二階段：AI 模型確認 =====
-    float confidence = runTfLiteInference(imuData);
-    result.aiConfidence = confidence;
+  result.thresholdTriggered = true;
+  result.impactMagnitude = peakImpactG;
 
-    if (confidence >= 0) {
-      // AI 模型可用，以其結果為準
-      result.aiConfirmed = (confidence >= TFLITE_CONFIDENCE_THRESHOLD);
-      result.fallDetected = result.aiConfirmed;
-      Serial.printf("[跌倒偵測] AI 推論結果：信心度=%.2f，%s\n",
-                    confidence,
-                    result.aiConfirmed ? "確認跌倒" : "非跌倒");
+  // ===== 第二階段：AI 模型確認 =====
+  float confidence = runTfLiteInference();
+  result.aiConfidence = confidence;
+
+  if (confidence >= 0.0f) {
+    // AI 模型可用，以其結果為準
+    result.aiConfirmed = (confidence >= TFLITE_CONFIDENCE_THRESHOLD);
+    result.fallDetected = result.aiConfirmed;
+    Serial.printf("[跌倒偵測] AI 推論結果：信心度=%.2f，%s\n",
+                  confidence,
+                  result.aiConfirmed ? "確認跌倒" : "非跌倒");
+  } else {
+    // AI 模型不可用，退回純閾值判定：衝擊後接近靜止（倒地不起）視為跌倒
+    if (isStillAfterImpact()) {
+      result.fallDetected = true;
+      Serial.println("[跌倒偵測] 閾值模式：衝擊後靜止，判定為跌倒");
     } else {
-      // AI 模型不可用，退回純閾值判定
-      // 額外檢查：等待短暫時間後確認是否靜止（表示倒地不起）
-      delay(500); // 短暫等待
-
-      ImuData postData;
-      if (fallReadImuData(postData)) {
-        float postMag = sqrt(
-          postData.ax * postData.ax +
-          postData.ay * postData.ay +
-          postData.az * postData.az
-        );
-        // 若衝擊後接近靜止（接近 1g），可能是跌倒後躺著
-        float deviation = fabs(postMag - 1.0f);
-        if (deviation < FALL_STILLNESS_THRESHOLD_G) {
-          result.fallDetected = true;
-          Serial.println("[跌倒偵測] 閾值模式：衝擊後靜止，判定為跌倒");
-        } else {
-          Serial.println("[跌倒偵測] 閾值模式：衝擊後仍在活動，非跌倒");
-        }
-      } else {
-        // 讀取失敗，保守判定為跌倒
-        result.fallDetected = true;
-      }
+      Serial.println("[跌倒偵測] 閾值模式：衝擊後仍在活動，非跌倒");
     }
   }
 
   return result;
+}
+
+bool fallIsAiEnabled() {
+  return tflModelLoaded;
 }
 
 uint32_t fallGetStepCount() {

@@ -5,11 +5,16 @@
   1. 生成合成訓練資料（加速度計 + 陀螺儀）
   2. 建構輕量級神經網路（適用 TFLite / ESP32）
   3. 訓練模型
-  4. 轉換為 TFLite 格式
-  5. 匯出 C 陣列標頭檔供 ESP32 嵌入
+  4. 轉換為 TFLite 格式（float32，TFLite Micro 可直接執行）
+  5. 匯出 C 陣列標頭檔（含模型與標準化參數）供 ESP32 嵌入
 
-輸入：50 個樣本的 6 軸數據窗口 (ax, ay, az, gx, gy, gz) = 300 特徵
+輸入：50 個樣本（50 Hz，即 1 秒）的 6 軸數據窗口 (ax, ay, az, gx, gy, gz) = 300 特徵
+      加速度單位 m/s²、角速度單位 度/秒，並經 Z-score 標準化
 輸出：跌倒機率 (0-1)
+
+輸出檔案流程：
+  fall_detection_model.keras → fall_detection.tflite + scaler_params.npz
+  → convert_to_header.py → esp32/smart_care_system/fall_detection_model.h
 """
 
 import numpy as np
@@ -18,8 +23,9 @@ from tensorflow import keras
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 import os
-import struct
-import datetime
+
+# 同目錄的標頭檔轉換工具（確保陣列名稱與 ESP32 韌體一致）
+from convert_to_header import convert_tflite_to_header
 
 # ===== 設定隨機種子以確保可重現性 =====
 SEED = 42
@@ -27,7 +33,8 @@ np.random.seed(SEED)
 tf.random.set_seed(SEED)
 
 # ===== 超參數設定 =====
-WINDOW_SIZE = 50          # 每個樣本的時間窗口大小
+SAMPLE_RATE_HZ = 50       # 取樣率（需與 ESP32 config.h 的 IMU_SAMPLE_RATE_HZ 一致）
+WINDOW_SIZE = 50          # 每個樣本的時間窗口大小（需與 TFLITE_WINDOW_SIZE 一致）
 NUM_AXES = 6              # 6 軸數據 (ax, ay, az, gx, gy, gz)
 NUM_FEATURES = WINDOW_SIZE * NUM_AXES  # 300 個特徵
 NUM_SAMPLES = 10000       # 合成樣本總數
@@ -38,10 +45,14 @@ LEARNING_RATE = 0.001     # 學習率
 
 # 輸出路徑
 OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(OUTPUT_DIR, "fall_detection_model")
+# Keras 3（TensorFlow 2.16 起）要求 model.save() 的檔名必須以 .keras 結尾
+MODEL_PATH = os.path.join(OUTPUT_DIR, "fall_detection_model.keras")
 TFLITE_PATH = os.path.join(OUTPUT_DIR, "fall_detection.tflite")
-HEADER_PATH = os.path.join(OUTPUT_DIR, "fall_detection_model.h")
 SCALER_PATH = os.path.join(OUTPUT_DIR, "scaler_params.npz")
+# C 標頭檔直接輸出到 ESP32 Arduino 專案資料夾（fall_detection.cpp 以此檔名引用）
+HEADER_PATH = os.path.normpath(
+    os.path.join(OUTPUT_DIR, "..", "esp32", "smart_care_system", "fall_detection_model.h")
+)
 
 
 # ==========================================================
@@ -127,7 +138,7 @@ def generate_fall_data(num_samples):
     for _ in range(num_samples):
         # 隨機決定跌倒發生的時間點
         fall_start = np.random.randint(10, 30)
-        # 自由落體持續時間（約 0.3-0.6 秒，以 50Hz 取樣率計算約 15-30 個樣本）
+        # 自由落體持續時間（5-11 個樣本，以 50Hz 取樣率計算約 0.1-0.22 秒）
         freefall_len = np.random.randint(5, 12)
         # 衝擊持續時間
         impact_len = np.random.randint(3, 8)
@@ -241,11 +252,13 @@ def preprocess_data(X_train, X_test):
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
-    # 儲存縮放參數供 ESP32 端使用
+    # 儲存縮放參數供 ESP32 端使用（convert_to_header.py 會匯出到 C 標頭檔）
     np.savez(
         SCALER_PATH,
         mean=scaler.mean_.astype(np.float32),
         scale=scaler.scale_.astype(np.float32),
+        window_size=np.int32(WINDOW_SIZE),
+        num_axes=np.int32(NUM_AXES),
     )
     print(f"縮放參數已儲存至：{SCALER_PATH}")
 
@@ -345,11 +358,11 @@ def evaluate_model(model, X_test, y_test):
     評估模型在測試集上的表現
     """
     print("\n===== 模型評估 =====")
-    results = model.evaluate(X_test, y_test, verbose=0)
-    metric_names = model.metrics_names
+    # return_dict=True：Keras 3 的 metrics_names 不再逐一列出指標，改用字典較穩定
+    results = model.evaluate(X_test, y_test, verbose=0, return_dict=True)
 
-    for name, value in zip(metric_names, results):
-        print(f"  {name}: {value:.4f}")
+    for name, value in results.items():
+        print(f"  {name}: {float(value):.4f}")
 
     # 計算混淆矩陣
     y_pred = (model.predict(X_test, verbose=0) > 0.5).astype(int).flatten()
@@ -382,21 +395,21 @@ def convert_to_tflite(model):
     """
     將 Keras 模型轉換為 TFLite 格式
 
-    使用量化優化以進一步縮小模型體積：
-    - 動態範圍量化：將權重從 float32 量化為 int8
-    - 可在 ESP32 上高效執行
+    使用純 float32 模型（不做量化）：
+    - TFLite Micro 不支援 float16 量化與「動態範圍（hybrid）量化」的運算子
+    - float32 模型約 90 KB，放在 ESP32 Flash 中綽綽有餘，推論 tensor arena 約數 KB
+    - ESP32 端輸入/輸出皆為 float32，不需要額外的量化參數
     """
     print("\n===== 轉換為 TFLite =====")
 
-    # 儲存 Keras 模型
+    # 儲存 Keras 模型（Keras 3 需使用 .keras 副檔名）
     model.save(MODEL_PATH)
     print(f"Keras 模型已儲存至：{MODEL_PATH}")
 
-    # 轉換為 TFLite（使用動態範圍量化）
-    converter = tf.lite.TFLiteConverter.from_saved_model(MODEL_PATH)
-    converter.optimizations = [tf.lite.Optimize.DEFAULT]
-    # 設定目標規格為適用微控制器的 int8
-    converter.target_spec.supported_types = [tf.float16]
+    # 直接由記憶體中的 Keras 模型轉換（不經 SavedModel 目錄）
+    converter = tf.lite.TFLiteConverter.from_keras_model(model)
+    # 僅使用 TFLite 內建運算子，確保 TFLite Micro 相容
+    converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS]
     tflite_model = converter.convert()
 
     # 儲存 TFLite 模型
@@ -407,20 +420,17 @@ def convert_to_tflite(model):
     print(f"TFLite 模型已儲存至：{TFLITE_PATH}")
     print(f"模型大小：{model_size_kb:.1f} KB")
 
-    if model_size_kb > 50:
-        print("⚠️  警告：模型超過 50KB，可能不適合 ESP32 部署")
+    if model_size_kb > 200:
+        print("⚠️  警告：模型超過 200KB，請確認 ESP32 Flash 分割區空間足夠")
     else:
-        print("✓ 模型大小符合 ESP32 部署要求（< 50KB）")
-
-    # 驗證 TFLite 模型推論
-    verify_tflite_model(tflite_model)
+        print("✓ 模型大小符合 ESP32 部署要求（< 200KB）")
 
     return tflite_model
 
 
-def verify_tflite_model(tflite_model):
+def verify_tflite_model(tflite_model, model, X_sample):
     """
-    驗證 TFLite 模型是否能正確推論
+    驗證 TFLite 模型是否能正確推論，並與 Keras 模型輸出比對
     """
     print("\n驗證 TFLite 模型推論...")
     interpreter = tf.lite.Interpreter(model_content=tflite_model)
@@ -434,65 +444,38 @@ def verify_tflite_model(tflite_model):
     print(f"  輸出形狀：{output_details[0]['shape']}")
     print(f"  輸出型別：{output_details[0]['dtype']}")
 
-    # 用隨機數據測試推論
-    test_input = np.random.randn(1, NUM_FEATURES).astype(np.float32)
-    interpreter.set_tensor(input_details[0]["index"], test_input)
-    interpreter.invoke()
-    output = interpreter.get_tensor(output_details[0]["index"])
-    print(f"  測試推論輸出：{output[0][0]:.4f}")
-    print("  ✓ TFLite 模型推論驗證通過")
+    # ESP32 端以 float32 餵入資料，確認轉換後仍為 float32
+    if input_details[0]["dtype"] != np.float32 or output_details[0]["dtype"] != np.float32:
+        raise RuntimeError("TFLite 模型輸入/輸出必須為 float32，請檢查轉換設定")
+
+    # 使用（已標準化的）測試資料比對 Keras 與 TFLite 的輸出
+    max_diff = 0.0
+    for i in range(min(20, len(X_sample))):
+        test_input = X_sample[i : i + 1].astype(np.float32)
+        interpreter.set_tensor(input_details[0]["index"], test_input)
+        interpreter.invoke()
+        tflite_out = float(interpreter.get_tensor(output_details[0]["index"])[0][0])
+        keras_out = float(model.predict(test_input, verbose=0)[0][0])
+        max_diff = max(max_diff, abs(tflite_out - keras_out))
+
+    print(f"  Keras 與 TFLite 輸出最大差異：{max_diff:.6f}")
+    if max_diff > 1e-3:
+        print("  ⚠️  警告：TFLite 輸出與 Keras 差異偏大")
+    else:
+        print("  ✓ TFLite 模型推論驗證通過")
 
 
 # ==========================================================
 # 第七部分：匯出 C 標頭檔
 # ==========================================================
 
-def export_c_header(tflite_model):
+def export_c_header():
     """
-    將 TFLite 模型轉換為 C 語言陣列標頭檔
-    供 ESP32 嵌入式系統直接引用
+    呼叫 convert_to_header.py，將 TFLite 模型與標準化參數（mean/std）
+    匯出為 ESP32 專案中的 fall_detection_model.h
     """
     print("\n===== 匯出 C 標頭檔 =====")
-
-    model_bytes = tflite_model
-    model_size = len(model_bytes)
-
-    lines = []
-    lines.append("/**")
-    lines.append(" * 跌倒偵測 TFLite 模型 - 自動生成的 C 標頭檔")
-    lines.append(f" * 生成時間：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    lines.append(f" * 模型大小：{model_size} bytes ({model_size / 1024:.1f} KB)")
-    lines.append(f" * 輸入：{WINDOW_SIZE} 樣本 x {NUM_AXES} 軸 = {NUM_FEATURES} 特徵")
-    lines.append(" * 輸出：跌倒機率 (0.0 - 1.0)")
-    lines.append(" */")
-    lines.append("")
-    lines.append("#ifndef FALL_DETECTION_MODEL_H")
-    lines.append("#define FALL_DETECTION_MODEL_H")
-    lines.append("")
-    lines.append(f"const unsigned int fall_detection_model_len = {model_size};")
-    lines.append("alignas(8) const unsigned char fall_detection_model[] = {")
-
-    # 每行 12 個位元組
-    for i in range(0, model_size, 12):
-        chunk = model_bytes[i : i + 12]
-        hex_values = ", ".join(f"0x{b:02x}" for b in chunk)
-        if i + 12 < model_size:
-            lines.append(f"    {hex_values},")
-        else:
-            lines.append(f"    {hex_values}")
-
-    lines.append("};")
-    lines.append("")
-    lines.append("#endif  // FALL_DETECTION_MODEL_H")
-    lines.append("")
-
-    header_content = "\n".join(lines)
-    with open(HEADER_PATH, "w") as f:
-        f.write(header_content)
-
-    print(f"C 標頭檔已儲存至：{HEADER_PATH}")
-    print(f"陣列名稱：fall_detection_model")
-    print(f"陣列長度：fall_detection_model_len = {model_size}")
+    convert_tflite_to_header(TFLITE_PATH, HEADER_PATH, SCALER_PATH)
 
 
 # ==========================================================
@@ -534,15 +517,16 @@ def main():
     # 步驟 6：評估模型
     evaluate_model(model, X_test, y_test)
 
-    # 步驟 7：轉換為 TFLite
+    # 步驟 7：轉換為 TFLite 並驗證
     tflite_model = convert_to_tflite(model)
+    verify_tflite_model(tflite_model, model, X_test)
 
-    # 步驟 8：匯出 C 標頭檔
-    export_c_header(tflite_model)
+    # 步驟 8：匯出 C 標頭檔（模型 + 標準化參數）
+    export_c_header()
 
     print("\n" + "=" * 60)
     print("  訓練完成！輸出檔案：")
-    print(f"    Keras 模型：{MODEL_PATH}/")
+    print(f"    Keras 模型：{MODEL_PATH}")
     print(f"    TFLite 模型：{TFLITE_PATH}")
     print(f"    C 標頭檔：{HEADER_PATH}")
     print(f"    縮放參數：{SCALER_PATH}")

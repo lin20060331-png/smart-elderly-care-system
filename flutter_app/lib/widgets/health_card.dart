@@ -1,4 +1,4 @@
-/// 健康指标卡片组件 - 展示单项健康数据
+/// 健康指標卡片元件 - 示示單項健康資料
 library;
 
 import 'package:flutter/material.dart';
@@ -50,7 +50,7 @@ class HealthCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 图标与异常标记行
+              // 圖示與異常標記行
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -73,7 +73,7 @@ class HealthCard extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Text(
-                        '异常',
+                        '異常',
                         style: TextStyle(
                           color: Colors.red,
                           fontSize: 11,
@@ -84,7 +84,7 @@ class HealthCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              // 指标标题
+              // 指標標題
               Text(
                 title,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -92,7 +92,7 @@ class HealthCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              // 数值与单位
+              // 數值與單位
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [

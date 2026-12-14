@@ -1,4 +1,4 @@
-/// Firebase 服务层 - 封装所有 Firestore CRUD 操作与实时监听
+/// Firebase 服務層 - 封裝 Firestore 讀寫操作與即時監聽
 library;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -8,14 +8,34 @@ import '../models/user_data.dart';
 class FirebaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  // ==================== 单例模式 ====================
+  // ==================== 單例模式 ====================
   static final FirebaseService _instance = FirebaseService._internal();
   factory FirebaseService() => _instance;
   FirebaseService._internal();
 
-  // ==================== 用户操作 ====================
+  // ==================== 照護者（caregivers/{authUid}） ====================
 
-  /// 创建或更新用户信息
+  /// 建立或更新照護者文件：
+  /// caregivers/{uid} = { elderIds: [ELDER_ID], fcmToken, updatedAt }
+  /// Cloud Functions 依此找出要推播的照護者裝置。
+  Future<void> upsertCaregiver(String uid, {String? fcmToken}) async {
+    final data = <String, dynamic>{
+      'elderIds': [AppConfig.ELDER_ID],
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    if (fcmToken != null) {
+      data['fcmToken'] = fcmToken;
+    }
+    await _db
+        .collection(AppConfig.COLLECTION_CAREGIVERS)
+        .doc(uid)
+        .set(data, SetOptions(merge: true));
+  }
+
+  // ==================== 長者基本資料（users/{elderId}） ====================
+  // 文件 ID 即長者 ID；安全規則僅允許負責此長者的照護者讀寫。
+
+  /// 建立或更新長者基本資料（user.uid 為長者 ID）
   Future<void> saveUser(UserData user) async {
     try {
       await _db
@@ -23,39 +43,28 @@ class FirebaseService {
           .doc(user.uid)
           .set(user.toFirestore(), SetOptions(merge: true));
     } catch (e) {
-      throw Exception('保存用户数据失败: $e');
+      throw Exception('儲存使用者資料失敗: $e');
     }
   }
 
-  /// 获取用户信息
-  Future<UserData?> getUser(String uid) async {
+  /// 取得長者基本資料；文件不存在時回傳 null
+  Future<UserData?> getUser(String elderId) async {
     try {
       final doc =
-          await _db.collection(AppConfig.COLLECTION_USERS).doc(uid).get();
+          await _db.collection(AppConfig.COLLECTION_USERS).doc(elderId).get();
       if (doc.exists) {
         return UserData.fromFirestore(doc);
       }
       return null;
     } catch (e) {
-      throw Exception('获取用户数据失败: $e');
+      throw Exception('取得使用者資料失敗: $e');
     }
   }
 
-  // ==================== 健康数据操作 ====================
+  // ==================== 健康資料操作（唯讀） ====================
+  // health_records 僅由 Cloud Functions 寫入，App 只能讀取（見 firestore.rules）。
 
-  /// 保存健康数据记录
-  Future<void> saveHealthData(HealthData data) async {
-    try {
-      await _db
-          .collection(AppConfig.COLLECTION_HEALTH)
-          .doc(data.id)
-          .set(data.toFirestore());
-    } catch (e) {
-      throw Exception('保存健康数据失败: $e');
-    }
-  }
-
-  /// 实时监听最新健康数据
+  /// 即時監聽最新健康資料
   Stream<HealthData?> streamLatestHealthData(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_HEALTH)
@@ -69,7 +78,7 @@ class FirebaseService {
         });
   }
 
-  /// 获取指定日期范围的健康数据（用于图表展示）
+  /// 取得指定日期範圍的健康資料（用於圖表）
   Future<List<HealthData>> getHealthHistory(
     String userId, {
     required DateTime startDate,
@@ -87,25 +96,14 @@ class FirebaseService {
           .get();
       return snapshot.docs.map((d) => HealthData.fromFirestore(d)).toList();
     } catch (e) {
-      throw Exception('获取健康历史失败: $e');
+      throw Exception('取得健康歷史資料失敗: $e');
     }
   }
 
-  // ==================== 位置数据操作 ====================
+  // ==================== 位置資料操作（唯讀） ====================
+  // locations 僅由 Cloud Functions 寫入，App 只能讀取。
 
-  /// 保存位置记录
-  Future<void> saveLocation(LocationData location) async {
-    try {
-      await _db
-          .collection(AppConfig.COLLECTION_LOCATIONS)
-          .doc(location.id)
-          .set(location.toFirestore());
-    } catch (e) {
-      throw Exception('保存位置数据失败: $e');
-    }
-  }
-
-  /// 实时监听最新位置
+  /// 即時監聽長者最新位置（由 ESP32 GPS → Cloud Functions 寫入 locations）
   Stream<LocationData?> streamLatestLocation(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_LOCATIONS)
@@ -119,7 +117,7 @@ class FirebaseService {
         });
   }
 
-  /// 获取位置轨迹历史
+  /// 取得位置軌跡歷史
   Future<List<LocationData>> getLocationHistory(
     String userId, {
     required DateTime startDate,
@@ -137,13 +135,14 @@ class FirebaseService {
           .get();
       return snapshot.docs.map((d) => LocationData.fromFirestore(d)).toList();
     } catch (e) {
-      throw Exception('获取位置历史失败: $e');
+      throw Exception('取得位置歷史資料失敗: $e');
     }
   }
 
-  // ==================== 地理围栏操作 ====================
+  // ==================== 地理圍欄操作 ====================
+  // 圍欄由 App 寫入；越界判斷由 Cloud Functions 依 ESP32 GPS 位置執行。
 
-  /// 保存地理围栏
+  /// 儲存地理圍欄
   Future<void> saveGeofence(GeofenceData geofence) async {
     try {
       await _db
@@ -151,11 +150,11 @@ class FirebaseService {
           .doc(geofence.id)
           .set(geofence.toFirestore());
     } catch (e) {
-      throw Exception('保存地理围栏失败: $e');
+      throw Exception('儲存地理圍欄失敗: $e');
     }
   }
 
-  /// 获取所有围栏
+  /// 監聽所有圍欄
   Stream<List<GeofenceData>> streamGeofences(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_GEOFENCES)
@@ -165,7 +164,7 @@ class FirebaseService {
             snapshot.docs.map((d) => GeofenceData.fromFirestore(d)).toList());
   }
 
-  /// 删除地理围栏
+  /// 刪除地理圍欄
   Future<void> deleteGeofence(String geofenceId) async {
     try {
       await _db
@@ -173,11 +172,11 @@ class FirebaseService {
           .doc(geofenceId)
           .delete();
     } catch (e) {
-      throw Exception('删除地理围栏失败: $e');
+      throw Exception('刪除地理圍欄失敗: $e');
     }
   }
 
-  /// 更新围栏激活状态
+  /// 更新圍欄啟用狀態
   Future<void> toggleGeofence(String geofenceId, bool isActive) async {
     try {
       await _db
@@ -185,13 +184,13 @@ class FirebaseService {
           .doc(geofenceId)
           .update({'isActive': isActive});
     } catch (e) {
-      throw Exception('更新围栏状态失败: $e');
+      throw Exception('更新圍欄狀態失敗: $e');
     }
   }
 
   // ==================== 提醒操作 ====================
 
-  /// 保存提醒
+  /// 儲存提醒
   Future<void> saveReminder(Reminder reminder) async {
     try {
       await _db
@@ -199,11 +198,11 @@ class FirebaseService {
           .doc(reminder.id)
           .set(reminder.toFirestore());
     } catch (e) {
-      throw Exception('保存提醒失败: $e');
+      throw Exception('儲存提醒失敗: $e');
     }
   }
 
-  /// 实时监听提醒列表
+  /// 即時監聽提醒清單
   Stream<List<Reminder>> streamReminders(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_REMINDERS)
@@ -214,7 +213,7 @@ class FirebaseService {
             snapshot.docs.map((d) => Reminder.fromFirestore(d)).toList());
   }
 
-  /// 标记提醒完成
+  /// 標記提醒完成
   Future<void> completeReminder(String reminderId) async {
     try {
       await _db
@@ -222,11 +221,11 @@ class FirebaseService {
           .doc(reminderId)
           .update({'isCompleted': true});
     } catch (e) {
-      throw Exception('更新提醒状态失败: $e');
+      throw Exception('更新提醒狀態失敗: $e');
     }
   }
 
-  /// 删除提醒
+  /// 刪除提醒
   Future<void> deleteReminder(String reminderId) async {
     try {
       await _db
@@ -234,13 +233,13 @@ class FirebaseService {
           .doc(reminderId)
           .delete();
     } catch (e) {
-      throw Exception('删除提醒失败: $e');
+      throw Exception('刪除提醒失敗: $e');
     }
   }
 
-  // ==================== 警报操作 ====================
+  // ==================== 警報操作 ====================
 
-  /// 创建警报记录
+  /// 建立警報紀錄（例如照護者手動建立的緊急求助紀錄）
   Future<void> createAlert(AlertRecord alert) async {
     try {
       await _db
@@ -248,11 +247,11 @@ class FirebaseService {
           .doc(alert.id)
           .set(alert.toFirestore());
     } catch (e) {
-      throw Exception('创建警报失败: $e');
+      throw Exception('建立警報失敗: $e');
     }
   }
 
-  /// 实时监听警报列表
+  /// 即時監聽警報清單
   Stream<List<AlertRecord>> streamAlerts(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_ALERTS)
@@ -264,7 +263,7 @@ class FirebaseService {
             snapshot.docs.map((d) => AlertRecord.fromFirestore(d)).toList());
   }
 
-  /// 标记警报已读
+  /// 標記警報已讀
   Future<void> markAlertRead(String alertId) async {
     try {
       await _db
@@ -272,11 +271,11 @@ class FirebaseService {
           .doc(alertId)
           .update({'isRead': true});
     } catch (e) {
-      throw Exception('标记警报已读失败: $e');
+      throw Exception('標記警報已讀失敗: $e');
     }
   }
 
-  /// 标记警报已解决
+  /// 標記警報已處理
   Future<void> resolveAlert(String alertId) async {
     try {
       await _db
@@ -284,11 +283,11 @@ class FirebaseService {
           .doc(alertId)
           .update({'isResolved': true, 'isRead': true});
     } catch (e) {
-      throw Exception('解决警报失败: $e');
+      throw Exception('標記警報已處理失敗: $e');
     }
   }
 
-  /// 获取未读警报数
+  /// 監聽未讀警報數
   Stream<int> streamUnreadAlertCount(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_ALERTS)

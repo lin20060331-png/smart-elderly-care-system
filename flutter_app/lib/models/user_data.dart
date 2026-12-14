@@ -1,9 +1,60 @@
-/// 数据模型定义 - 用户、健康、位置、提醒、警报等
+/// 資料模型定義 - 使用者、健康、位置、提醒、警報等
+///
+/// 欄位名稱即為 Firestore 資料契約，Cloud Functions 寫入時必須使用相同名稱。
 library;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-// ==================== 用户数据模型 ====================
+import '../config/app_config.dart';
+
+// ==================== 安全解析輔助函式 ====================
+// Firestore 文件可能缺欄位或型別不符（例如 int / double 混用），
+// 以下函式確保解析失敗時回傳預設值而不是讓整個畫面崩潰。
+
+Map<String, dynamic> _dataOf(DocumentSnapshot doc) {
+  final raw = doc.data();
+  if (raw is Map<String, dynamic>) return raw;
+  return <String, dynamic>{};
+}
+
+String _asString(dynamic v, [String fallback = '']) {
+  if (v == null) return fallback;
+  return v.toString();
+}
+
+int _asInt(dynamic v, [int fallback = 0]) {
+  if (v is num) return v.toInt();
+  if (v is String) return int.tryParse(v) ?? fallback;
+  return fallback;
+}
+
+double _asDouble(dynamic v, [double fallback = 0]) {
+  if (v is num) return v.toDouble();
+  if (v is String) return double.tryParse(v) ?? fallback;
+  return fallback;
+}
+
+double? _asNullableDouble(dynamic v) {
+  if (v is num) return v.toDouble();
+  if (v is String) return double.tryParse(v);
+  return null;
+}
+
+bool _asBool(dynamic v, [bool fallback = false]) {
+  if (v is bool) return v;
+  return fallback;
+}
+
+/// 支援 Timestamp、DateTime 與 epoch 毫秒數；無法解析時回傳 null
+DateTime? _asDateTime(dynamic v) {
+  if (v is Timestamp) return v.toDate();
+  if (v is DateTime) return v;
+  if (v is num) return DateTime.fromMillisecondsSinceEpoch(v.toInt());
+  if (v is String) return DateTime.tryParse(v);
+  return null;
+}
+
+// ==================== 使用者資料模型 ====================
 
 class UserData {
   final String uid;
@@ -26,22 +77,22 @@ class UserData {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
-  /// 从 Firestore 文档构建对象
+  /// 從 Firestore 文件建立物件
   factory UserData.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = _dataOf(doc);
     return UserData(
       uid: doc.id,
-      name: data['name'] ?? '',
-      age: data['age'] ?? 0,
-      phone: data['phone'] ?? '',
-      emergencyContact: data['emergencyContact'] ?? '',
-      emergencyPhone: data['emergencyPhone'] ?? '',
-      avatarUrl: data['avatarUrl'],
-      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      name: _asString(data['name']),
+      age: _asInt(data['age']),
+      phone: _asString(data['phone']),
+      emergencyContact: _asString(data['emergencyContact']),
+      emergencyPhone: _asString(data['emergencyPhone']),
+      avatarUrl: data['avatarUrl'] as String?,
+      createdAt: _asDateTime(data['createdAt']),
     );
   }
 
-  /// 转换为 Firestore 可存储的 Map
+  /// 轉換為可寫入 Firestore 的 Map
   Map<String, dynamic> toFirestore() {
     return {
       'name': name,
@@ -55,7 +106,7 @@ class UserData {
   }
 }
 
-// ==================== 健康数据模型 ====================
+// ==================== 健康資料模型 ====================
 
 class HealthData {
   final String id;
@@ -78,24 +129,25 @@ class HealthData {
     DateTime? recordedAt,
   }) : recordedAt = recordedAt ?? DateTime.now();
 
-  /// 判断心率是否异常
-  bool get isHeartRateAbnormal => heartRate < 60 || heartRate > 100;
+  /// 判斷心率是否異常（閾值見 AppConfig）
+  bool get isHeartRateAbnormal =>
+      heartRate < AppConfig.HEART_RATE_MIN ||
+      heartRate > AppConfig.HEART_RATE_MAX;
 
-  /// 判断血氧是否异常
-  bool get isSpO2Abnormal => spO2 < 95.0;
+  /// 判斷血氧是否異常（閾值見 AppConfig）
+  bool get isSpO2Abnormal => spO2 < AppConfig.SPO2_MIN;
 
   factory HealthData.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = _dataOf(doc);
     return HealthData(
       id: doc.id,
-      userId: data['userId'] ?? '',
-      heartRate: data['heartRate'] ?? 0,
-      spO2: (data['spO2'] ?? 0).toDouble(),
-      steps: data['steps'] ?? 0,
-      sleepHours: (data['sleepHours'] ?? 0).toDouble(),
-      temperature: (data['temperature'] ?? 36.5).toDouble(),
-      recordedAt:
-          (data['recordedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      userId: _asString(data['userId']),
+      heartRate: _asInt(data['heartRate']),
+      spO2: _asDouble(data['spO2']),
+      steps: _asInt(data['steps']),
+      sleepHours: _asDouble(data['sleepHours']),
+      temperature: _asDouble(data['temperature'], 36.5),
+      recordedAt: _asDateTime(data['recordedAt']),
     );
   }
 
@@ -112,7 +164,7 @@ class HealthData {
   }
 }
 
-// ==================== 位置数据模型 ====================
+// ==================== 位置資料模型 ====================
 
 class LocationData {
   final String id;
@@ -134,16 +186,15 @@ class LocationData {
   }) : timestamp = timestamp ?? DateTime.now();
 
   factory LocationData.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = _dataOf(doc);
     return LocationData(
       id: doc.id,
-      userId: data['userId'] ?? '',
-      latitude: (data['latitude'] ?? 0).toDouble(),
-      longitude: (data['longitude'] ?? 0).toDouble(),
-      accuracy: data['accuracy']?.toDouble(),
-      speed: data['speed']?.toDouble(),
-      timestamp:
-          (data['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      userId: _asString(data['userId']),
+      latitude: _asDouble(data['latitude']),
+      longitude: _asDouble(data['longitude']),
+      accuracy: _asNullableDouble(data['accuracy']),
+      speed: _asNullableDouble(data['speed']),
+      timestamp: _asDateTime(data['timestamp']),
     );
   }
 
@@ -159,7 +210,7 @@ class LocationData {
   }
 }
 
-// ==================== 地理围栏模型 ====================
+// ==================== 地理圍欄模型 ====================
 
 class GeofenceData {
   final String id;
@@ -183,17 +234,17 @@ class GeofenceData {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory GeofenceData.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = _dataOf(doc);
     return GeofenceData(
       id: doc.id,
-      userId: data['userId'] ?? '',
-      name: data['name'] ?? '',
-      centerLatitude: (data['centerLatitude'] ?? 0).toDouble(),
-      centerLongitude: (data['centerLongitude'] ?? 0).toDouble(),
-      radiusMeters: (data['radiusMeters'] ?? 500).toDouble(),
-      isActive: data['isActive'] ?? true,
-      createdAt:
-          (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      userId: _asString(data['userId']),
+      name: _asString(data['name']),
+      centerLatitude: _asDouble(data['centerLatitude']),
+      centerLongitude: _asDouble(data['centerLongitude']),
+      radiusMeters: _asDouble(
+          data['radiusMeters'], AppConfig.DEFAULT_GEOFENCE_RADIUS),
+      isActive: _asBool(data['isActive'], true),
+      createdAt: _asDateTime(data['createdAt']),
     );
   }
 
@@ -209,7 +260,7 @@ class GeofenceData {
     };
   }
 
-  /// 复制并修改部分字段
+  /// 複製並修改部分欄位
   GeofenceData copyWith({
     String? name,
     double? centerLatitude,
@@ -260,23 +311,21 @@ class Reminder {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory Reminder.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = _dataOf(doc);
     return Reminder(
       id: doc.id,
-      userId: data['userId'] ?? '',
-      title: data['title'] ?? '',
-      description: data['description'] ?? '',
+      userId: _asString(data['userId']),
+      title: _asString(data['title']),
+      description: _asString(data['description']),
       type: ReminderType.values.firstWhere(
         (e) => e.name == data['type'],
         orElse: () => ReminderType.other,
       ),
-      scheduledTime:
-          (data['scheduledTime'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      isRecurring: data['isRecurring'] ?? false,
-      recurringPattern: data['recurringPattern'],
-      isCompleted: data['isCompleted'] ?? false,
-      createdAt:
-          (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      scheduledTime: _asDateTime(data['scheduledTime']) ?? DateTime.now(),
+      isRecurring: _asBool(data['isRecurring']),
+      recurringPattern: data['recurringPattern'] as String?,
+      isCompleted: _asBool(data['isCompleted']),
+      createdAt: _asDateTime(data['createdAt']),
     );
   }
 
@@ -310,10 +359,12 @@ class Reminder {
   }
 }
 
-// ==================== 警报模型 ====================
+// ==================== 警報模型 ====================
 
+/// Firestore `alerts.type` 的合法值；未知值一律視為 other
 enum AlertType { fall, geofenceExit, abnormalHeartRate, lowSpO2, sos, other }
 
+/// Firestore `alerts.severity` 的合法值；未知值一律視為 medium
 enum AlertSeverity { low, medium, high, critical }
 
 class AlertRecord {
@@ -343,27 +394,31 @@ class AlertRecord {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
+  /// 從 Firestore 解析警報；缺欄位或未知列舉值皆有預設值，不會拋出例外
   factory AlertRecord.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = _dataOf(doc);
+    final typeName = _asString(data['type']);
+    final severityName = _asString(data['severity']);
     return AlertRecord(
       id: doc.id,
-      userId: data['userId'] ?? '',
+      userId: _asString(data['userId']),
       type: AlertType.values.firstWhere(
-        (e) => e.name == data['type'],
+        (e) => e.name == typeName,
         orElse: () => AlertType.other,
       ),
       severity: AlertSeverity.values.firstWhere(
-        (e) => e.name == data['severity'],
+        (e) => e.name == severityName,
         orElse: () => AlertSeverity.medium,
       ),
-      title: data['title'] ?? '',
-      message: data['message'] ?? '',
-      latitude: data['latitude']?.toDouble(),
-      longitude: data['longitude']?.toDouble(),
-      isRead: data['isRead'] ?? false,
-      isResolved: data['isResolved'] ?? false,
+      title: _asString(data['title'], '警報'),
+      message: _asString(data['message']),
+      latitude: _asNullableDouble(data['latitude']),
+      longitude: _asNullableDouble(data['longitude']),
+      isRead: _asBool(data['isRead']),
+      isResolved: _asBool(data['isResolved']),
+      // createdAt 缺漏時退回 timestamp 欄位，再退回目前時間
       createdAt:
-          (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+          _asDateTime(data['createdAt']) ?? _asDateTime(data['timestamp']),
     );
   }
 

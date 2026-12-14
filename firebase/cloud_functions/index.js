@@ -1,45 +1,116 @@
 /**
  * 智慧長者照護系統 - Firebase Cloud Functions
  *
- * 功能：
- *   1. 地理圍欄越界偵測與通知
- *   2. 跌倒警報處理
- *   3. 健康異常偵測（心率/血氧）
- *   4. 定時用藥提醒
+ * 資料流程：
+ *   ESP32 ──(Realtime Database，使用資料庫密鑰)──> Cloud Functions
+ *     ──> 鏡像寫入 App 讀取的 Firestore 集合 + 建立警報文件 + FCM 推播給照護者
+ *
+ * 觸發器：
+ *   1. onHealthDataCreate   /users/{elderId}/healthData/{pushId}  (onCreate)
+ *        → Firestore health_records + 心率 / 血氧門檻警報
+ *   2. onLocationWrite      /users/{elderId}/location             (onWrite)
+ *        → Firestore locations + 地理圍欄越界偵測（僅「圍欄內 → 圍欄外」時警報）
+ *   3. onFallEventCreate    /users/{elderId}/fallEvents/{pushId}  (onCreate)
+ *        → 嚴重等級 critical 的跌倒警報
+ *   4. scheduledReminderCheck  每 5 分鐘檢查 Firestore reminders，推播提醒給照護者
+ *   5. manualHealthCheck    Callable：照護者手動查詢最新健康狀態
+ *
+ * 注意：firebase-functions v6 的根模組預設為 v2 API，
+ *       本檔使用 v1 API，因此必須從 "firebase-functions/v1" 匯入。
  */
 
-const functions = require("firebase-functions");
+const functions = require("firebase-functions/v1");
 const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-const db = admin.database();
+const rtdb = admin.database();
 const firestore = admin.firestore();
 const messaging = admin.messaging();
+const { Timestamp, FieldValue } = admin.firestore;
 
-// ===== 常數設定 =====
+// ===== 常數設定（與 ESP32、App 統一）=====
 
-// 健康指標正常範圍
-const HEALTH_THRESHOLDS = {
-  heartRate: { min: 50, max: 120, label: "心率" },
-  oxygen: { min: 90, max: 100, label: "血氧" },
+// 心率正常範圍 50–120 bpm，低於 50 或高於 120 即警報
+const HEART_RATE_MIN = 50;
+const HEART_RATE_MAX = 120;
+// 血氧低於 90% 即警報
+const SPO2_MIN = 90;
+// 同一長者、同一類型警報最短間隔（5 分鐘）
+const ALERT_THROTTLE_MS = 5 * 60 * 1000;
+
+// 警報類型（必須與 App 的 AlertType enum 名稱完全一致）
+const ALERT_TYPE = {
+  FALL: "fall",
+  GEOFENCE_EXIT: "geofenceExit",
+  ABNORMAL_HEART_RATE: "abnormalHeartRate",
+  LOW_SPO2: "lowSpO2",
 };
 
-// 警報嚴重等級
+// 警報嚴重等級（必須與 App 的 AlertSeverity enum 名稱完全一致）
 const SEVERITY = {
   LOW: "low",
   MEDIUM: "medium",
   HIGH: "high",
+  CRITICAL: "critical",
 };
+
+// Firestore 集合名稱
+const COL = {
+  HEALTH: "health_records",
+  LOCATIONS: "locations",
+  ALERTS: "alerts",
+  GEOFENCES: "geofences",
+  REMINDERS: "reminders",
+  CAREGIVERS: "caregivers",
+};
+
+// 提醒排程檢查間隔與回溯視窗
+const REMINDER_CHECK_MINUTES = 5;
+const REMINDER_LOOKBACK_MS = 10 * 60 * 1000;
+// 台灣時區固定 UTC+8（無日光節約時間）
+const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 // ===== 輔助函數 =====
 
 /**
+ * 取得事件時間（epoch 毫秒）。
+ * 若裝置有提供合理的 timestamp（2020 年後且不超過目前時間 1 天）則使用之，
+ * 否則（例如 NTP 尚未同步而省略欄位）改用伺服器目前時間。
+ * @param {object} data - RTDB 資料
+ * @returns {number} epoch 毫秒
+ */
+function resolveTimestampMs(data) {
+  const now = Date.now();
+  const ts = data && data.timestamp;
+  const MIN_VALID_MS = Date.UTC(2020, 0, 1);
+  if (typeof ts === "number" && Number.isFinite(ts) &&
+      ts >= MIN_VALID_MS && ts <= now + 24 * 60 * 60 * 1000) {
+    return ts;
+  }
+  return now;
+}
+
+/**
+ * 判斷是否為有效經緯度
+ */
+function isValidCoord(lat, lng) {
+  return typeof lat === "number" && typeof lng === "number" &&
+    Number.isFinite(lat) && Number.isFinite(lng) &&
+    lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 &&
+    !(lat === 0 && lng === 0);
+}
+
+/**
+ * 轉為數字，無效時回傳預設值
+ */
+function toNumber(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
  * 計算兩個 GPS 座標之間的距離（Haversine 公式）
- * @param {number} lat1 - 緯度1
- * @param {number} lon1 - 經度1
- * @param {number} lat2 - 緯度2
- * @param {number} lon2 - 經度2
  * @returns {number} 距離（公尺）
  */
 function haversineDistance(lat1, lon1, lat2, lon2) {
@@ -55,402 +126,453 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
 }
 
 /**
- * 發送 FCM 推播通知給照護者
- * @param {string} userId - 被照護者 ID
- * @param {string} title - 通知標題
- * @param {string} body - 通知內容
- * @param {object} extraData - 額外資料
+ * 警報節流：同一長者、同一類型 5 分鐘內最多一次。
+ * 跌倒（fall）屬緊急事件，不做節流，每次都通知。
+ * 使用 RTDB transaction 確保並發觸發時只有一個能通過。
+ * 上次警報時間存於 /alertThrottle/{elderId}/{type}（epoch 毫秒）。
+ * @returns {Promise<boolean>} true 表示可以發出警報
  */
-async function notifyCaregivers(userId, title, body, extraData = {}) {
-  // 查詢所有負責此用戶的照護者
-  const caregiversSnap = await db.ref("caregivers").once("value");
-  const caregivers = caregiversSnap.val() || {};
+async function acquireAlertSlot(elderId, type) {
+  if (type === "fall") return true;
+  const ref = rtdb.ref(`alertThrottle/${elderId}/${type}`);
+  const now = Date.now();
+  const result = await ref.transaction((last) => {
+    if (typeof last === "number" && now - last < ALERT_THROTTLE_MS) {
+      return; // 回傳 undefined 代表放棄交易（仍在節流期間）
+    }
+    return now;
+  });
+  return result.committed;
+}
+
+/**
+ * 發送 FCM 推播給負責此長者的所有照護者。
+ * 照護者來源：Firestore caregivers 集合中 elderIds 包含 elderId 的文件。
+ * 失效的 token 會自動從照護者文件中移除。
+ */
+async function notifyCaregivers(elderId, title, body, extraData = {}) {
+  const snap = await firestore
+    .collection(COL.CAREGIVERS)
+    .where("elderIds", "array-contains", elderId)
+    .get();
 
   const tokens = [];
-  for (const [cgId, cgData] of Object.entries(caregivers)) {
-    if (cgData.patients && cgData.patients[userId] === true) {
-      if (cgData.profile && cgData.profile.fcmToken) {
-        tokens.push(cgData.profile.fcmToken);
-      }
+  const tokenOwners = []; // 與 tokens 對應的照護者文件參照
+  snap.forEach((doc) => {
+    const token = doc.get("fcmToken");
+    if (typeof token === "string" && token.length > 0 && !tokens.includes(token)) {
+      tokens.push(token);
+      tokenOwners.push(doc.ref);
     }
-  }
+  });
 
   if (tokens.length === 0) {
-    console.log(`用戶 ${userId} 沒有對應的照護者 FCM token`);
+    console.log(`長者 ${elderId} 沒有可用的照護者 FCM token，略過推播`);
     return;
   }
 
-  // 構建推播訊息
-  const message = {
-    notification: { title, body },
-    data: {
-      userId,
-      timestamp: new Date().toISOString(),
-      ...Object.fromEntries(
-        Object.entries(extraData).map(([k, v]) => [k, String(v)])
-      ),
-    },
-    tokens,
-  };
+  // FCM data 欄位的值必須全部為字串
+  const data = { elderId };
+  for (const [k, v] of Object.entries(extraData)) {
+    if (v !== undefined && v !== null) data[k] = String(v);
+  }
 
   try {
-    const response = await messaging.sendEachForMulticast(message);
-    console.log(`成功發送 ${response.successCount} 則通知，失敗 ${response.failureCount} 則`);
+    const response = await messaging.sendEachForMulticast({
+      tokens,
+      notification: { title, body },
+      data,
+      android: { priority: "high" },
+      apns: { payload: { aps: { sound: "default" } } },
+    });
+    console.log(`推播結果：成功 ${response.successCount} 則，失敗 ${response.failureCount} 則`);
+
+    // 移除失效的 token
+    const cleanups = [];
+    response.responses.forEach((r, i) => {
+      if (r.success || !r.error) return;
+      const code = r.error.code;
+      if (code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token") {
+        console.log(`移除失效的 FCM token（照護者 ${tokenOwners[i].id}）`);
+        cleanups.push(tokenOwners[i].update({ fcmToken: FieldValue.delete() }));
+      } else {
+        console.error(`推播失敗（照護者 ${tokenOwners[i].id}）：${code}`);
+      }
+    });
+    await Promise.all(cleanups);
   } catch (error) {
     console.error("推播通知發送失敗：", error);
   }
 }
 
 /**
- * 寫入警報紀錄到 Realtime Database 和 Firestore
+ * 建立警報：節流檢查 → 寫入 Firestore alerts → FCM 推播。
+ * alerts 文件欄位與 App 的 AlertRecord 完全一致。
+ * @returns {Promise<string|null>} 新警報文件 ID；若被節流則為 null
  */
-async function createAlert(userId, alertType, message, severity, details = {}) {
-  const timestamp = new Date().toISOString().replace("T", " ").substring(0, 19);
-  const alertData = {
-    type: alertType,
-    userId,
-    timestamp,
-    message,
+async function raiseAlert(elderId, { type, severity, title, message, latitude, longitude, createdAtMs }) {
+  const allowed = await acquireAlertSlot(elderId, type);
+  if (!allowed) {
+    console.log(`長者 ${elderId} 的 ${type} 警報在 5 分鐘內已發出過，本次略過`);
+    return null;
+  }
+
+  const hasCoord = isValidCoord(latitude, longitude);
+  const alertDoc = {
+    userId: elderId,
+    type,
     severity,
-    acknowledged: false,
-    details,
+    title,
+    message,
+    latitude: hasCoord ? latitude : null,
+    longitude: hasCoord ? longitude : null,
+    isRead: false,
+    isResolved: false,
+    createdAt: Timestamp.fromMillis(createdAtMs || Date.now()),
   };
 
-  // 同時寫入 Realtime DB 和 Firestore
-  const alertId = `alert_${Date.now()}`;
-  await Promise.all([
-    db.ref(`alerts/${userId}/${alertId}`).set(alertData),
-    firestore.collection("alerts").doc(alertId).set(alertData),
-  ]);
+  const ref = await firestore.collection(COL.ALERTS).add(alertDoc);
+  console.log(`已建立警報 ${ref.id}（長者 ${elderId}，類型 ${type}，等級 ${severity}）`);
 
-  return alertId;
+  await notifyCaregivers(elderId, title, message, {
+    alertId: ref.id,
+    type,
+    severity,
+    latitude: alertDoc.latitude,
+    longitude: alertDoc.longitude,
+  });
+
+  return ref.id;
 }
 
-// ===== 1. 地理圍欄越界偵測 =====
+// ===== 1. 健康數據：鏡像 + 門檻警報 =====
 
-/**
- * 地理圍欄越界偵測
- * 當用戶位置更新時觸發，檢查是否超出安全區域
- */
-exports.onLocationUpdate = functions.database
-  .ref("/users/{userId}/location")
-  .onWrite(async (change, context) => {
-    const userId = context.params.userId;
-    const locationData = change.after.val();
-
-    if (!locationData || !locationData.latitude || !locationData.longitude) {
-      return null;
-    }
-
-    // 讀取該用戶的地理圍欄設定
-    const geofenceSnap = await db.ref(`users/${userId}/geofence`).once("value");
-    const geofence = geofenceSnap.val();
-
-    if (!geofence || !geofence.enabled) {
-      console.log(`用戶 ${userId} 未設定地理圍欄或已停用`);
-      return null;
-    }
-
-    // 計算目前位置與圍欄中心的距離
-    const distance = haversineDistance(
-      locationData.latitude,
-      locationData.longitude,
-      geofence.centerLat,
-      geofence.centerLng
-    );
-
-    console.log(`用戶 ${userId} 距離圍欄中心 ${distance.toFixed(1)} 公尺（上限 ${geofence.radiusMeters} 公尺）`);
-
-    // 判斷是否超出圍欄範圍
-    if (distance > geofence.radiusMeters) {
-      const label = geofence.label || "安全區域";
-      const severity = distance > geofence.radiusMeters * 2 ? SEVERITY.HIGH : SEVERITY.MEDIUM;
-      const alertMsg = `用戶已離開${label}（距離中心 ${distance.toFixed(0)} 公尺，上限 ${geofence.radiusMeters} 公尺）`;
-
-      // 建立警報紀錄
-      await createAlert(userId, "geofence_violation", alertMsg, severity, {
-        latitude: locationData.latitude,
-        longitude: locationData.longitude,
-        distance: Math.round(distance),
-        radiusMeters: geofence.radiusMeters,
-      });
-
-      // 發送推播通知給照護者
-      await notifyCaregivers(userId, "⚠️ 地理圍欄警報", alertMsg, {
-        alertType: "geofence_violation",
-        latitude: String(locationData.latitude),
-        longitude: String(locationData.longitude),
-      });
-    }
-
-    return null;
-  });
-
-// ===== 2. 跌倒警報處理 =====
-
-/**
- * 跌倒警報處理
- * 當裝置偵測到跌倒並寫入 fallEvents 時觸發
- * 自動通知照護者並記錄警報
- */
-exports.onFallDetected = functions.database
-  .ref("/users/{userId}/fallEvents/{eventId}")
+exports.onHealthDataCreate = functions.database
+  .ref("/users/{elderId}/healthData/{pushId}")
   .onCreate(async (snapshot, context) => {
-    const userId = context.params.userId;
-    const eventId = context.params.eventId;
-    const fallData = snapshot.val();
+    const elderId = context.params.elderId;
+    const data = snapshot.val() || {};
+    const tsMs = resolveTimestampMs(data);
 
-    console.log(`偵測到用戶 ${userId} 跌倒事件：${eventId}`);
+    const heartRate = Math.round(toNumber(data.heartRate, 0));
+    const spO2 = toNumber(data.spO2, 0);
+    const steps = Math.round(toNumber(data.steps, 0));
 
-    // 根據加速度峰值判斷嚴重程度
-    let severity = fallData.severity || SEVERITY.MEDIUM;
-    if (fallData.accelerationPeak && fallData.accelerationPeak > 5.0) {
-      severity = SEVERITY.HIGH;
-    }
+    console.log(`收到長者 ${elderId} 健康數據：心率=${heartRate}，血氧=${spO2}，步數=${steps}`);
 
-    const alertMsg = `偵測到跌倒事件！位置：${fallData.latitude.toFixed(4)}, ${fallData.longitude.toFixed(4)}，嚴重程度：${severity}`;
-
-    // 建立警報
-    await createAlert(userId, "fall", alertMsg, severity, {
-      eventId,
-      latitude: fallData.latitude,
-      longitude: fallData.longitude,
-      accelerationPeak: fallData.accelerationPeak || null,
+    // 鏡像寫入 Firestore health_records（欄位與 App 的 HealthData 一致）
+    await firestore.collection(COL.HEALTH).add({
+      userId: elderId,
+      heartRate,
+      spO2,
+      steps,
+      sleepHours: 0,
+      temperature: 36.5,
+      recordedAt: Timestamp.fromMillis(tsMs),
     });
 
-    // 讀取用戶個人資料以取得姓名
-    const profileSnap = await db.ref(`users/${userId}/profile`).once("value");
-    const profile = profileSnap.val() || {};
-    const userName = profile.name || userId;
+    const tasks = [];
 
-    // 通知所有照護者
-    await notifyCaregivers(
-      userId,
-      "🚨 跌倒警報",
-      `${userName} 可能發生跌倒！位置：${fallData.latitude.toFixed(4)}, ${fallData.longitude.toFixed(4)}`,
-      {
-        alertType: "fall",
+    // 心率異常（0 代表無讀值，不判斷）
+    if (heartRate > 0 && (heartRate < HEART_RATE_MIN || heartRate > HEART_RATE_MAX)) {
+      const direction = heartRate < HEART_RATE_MIN ? "過低" : "過高";
+      const severity = (heartRate < 40 || heartRate > 150) ? SEVERITY.CRITICAL : SEVERITY.HIGH;
+      tasks.push(raiseAlert(elderId, {
+        type: ALERT_TYPE.ABNORMAL_HEART_RATE,
         severity,
-        eventId,
-        latitude: String(fallData.latitude),
-        longitude: String(fallData.longitude),
-      }
-    );
-
-    // 若嚴重程度為 HIGH，同時發送通知給用戶的緊急聯絡人
-    if (severity === SEVERITY.HIGH && profile.emergencyContact) {
-      console.log(`高嚴重度跌倒，準備通知緊急聯絡人：${profile.emergencyContact}`);
-      // 此處可整合簡訊服務（如 Twilio）發送緊急簡訊
-      // await sendEmergencySMS(profile.emergencyContact, alertMsg);
+        title: `心率${direction}警報`,
+        message: `心率 ${heartRate} bpm${direction}（正常範圍 ${HEART_RATE_MIN}–${HEART_RATE_MAX} bpm）`,
+        latitude: null,
+        longitude: null,
+        createdAtMs: tsMs,
+      }));
     }
 
-    // 標記事件已發送通知
-    await snapshot.ref.update({ notificationSent: true });
+    // 血氧過低（0 代表無讀值，不判斷）
+    if (spO2 > 0 && spO2 < SPO2_MIN) {
+      const severity = spO2 < 85 ? SEVERITY.CRITICAL : SEVERITY.HIGH;
+      tasks.push(raiseAlert(elderId, {
+        type: ALERT_TYPE.LOW_SPO2,
+        severity,
+        title: "血氧過低警報",
+        message: `血氧 ${spO2}% 低於 ${SPO2_MIN}%`,
+        latitude: null,
+        longitude: null,
+        createdAtMs: tsMs,
+      }));
+    }
 
+    await Promise.all(tasks);
     return null;
   });
 
-// ===== 3. 健康異常偵測 =====
+// ===== 2. 位置更新：鏡像 + 地理圍欄越界偵測 =====
 
-/**
- * 健康異常偵測
- * 當新的健康數據寫入時觸發，檢查心率和血氧是否在正常範圍內
- */
-exports.onHealthDataUpdate = functions.database
-  .ref("/users/{userId}/healthData/{recordId}")
-  .onCreate(async (snapshot, context) => {
-    const userId = context.params.userId;
-    const recordId = context.params.recordId;
-    const healthData = snapshot.val();
-
-    console.log(`收到用戶 ${userId} 健康數據：HR=${healthData.heartRate}, SpO2=${healthData.oxygen}`);
-
-    const anomalies = [];
-
-    // 檢查各項健康指標是否超出正常範圍
-    for (const [metric, threshold] of Object.entries(HEALTH_THRESHOLDS)) {
-      const value = healthData[metric];
-      if (value === undefined || value === null) continue;
-
-      if (value < threshold.min || value > threshold.max) {
-        const direction = value < threshold.min ? "過低" : "過高";
-        anomalies.push({
-          metric,
-          label: threshold.label,
-          value,
-          direction,
-          normalRange: { min: threshold.min, max: threshold.max },
-        });
-      }
+exports.onLocationWrite = functions.database
+  .ref("/users/{elderId}/location")
+  .onWrite(async (change, context) => {
+    const elderId = context.params.elderId;
+    if (!change.after.exists()) {
+      return null; // 節點被刪除，不處理
     }
 
-    // 如果沒有異常則不做任何處理
-    if (anomalies.length === 0) {
-      console.log(`用戶 ${userId} 健康數據正常`);
+    const data = change.after.val() || {};
+    const latitude = toNumber(data.latitude, NaN);
+    const longitude = toNumber(data.longitude, NaN);
+    if (!isValidCoord(latitude, longitude)) {
+      console.log(`長者 ${elderId} 位置資料無效，略過`);
+      return null;
+    }
+    const tsMs = resolveTimestampMs(data);
+
+    // 鏡像寫入 Firestore locations（欄位與 App 的 LocationData 一致）
+    // 裝置未回報精度，若無 accuracy 欄位則寫入 null（App 端為可為空的 double）
+    await firestore.collection(COL.LOCATIONS).add({
+      userId: elderId,
+      latitude,
+      longitude,
+      accuracy: typeof data.accuracy === "number" ? data.accuracy : null,
+      speed: toNumber(data.speed, 0), // km/h
+      timestamp: Timestamp.fromMillis(tsMs),
+    });
+
+    // 讀取此長者所有啟用中的地理圍欄
+    const fencesSnap = await firestore
+      .collection(COL.GEOFENCES)
+      .where("userId", "==", elderId)
+      .where("isActive", "==", true)
+      .get();
+
+    if (fencesSnap.empty) {
       return null;
     }
 
-    // 組合異常訊息
-    const anomalyMessages = anomalies.map(
-      (a) => `${a.label}${a.direction}：${a.value}（正常範圍：${a.normalRange.min}-${a.normalRange.max}）`
-    );
-    const alertMsg = `健康異常警報：${anomalyMessages.join("；")}`;
+    const stateRef = rtdb.ref(`geofenceState/${elderId}`);
+    const prevStateSnap = await stateRef.once("value");
+    const prevState = prevStateSnap.val() || {};
+    const newState = {};
+    const exited = [];
 
-    // 依據異常數量和嚴重程度判斷等級
-    let severity = SEVERITY.MEDIUM;
-    const hasLowOxygen = anomalies.some((a) => a.metric === "oxygen" && a.value < 85);
-    const hasExtremeHR = anomalies.some(
-      (a) => a.metric === "heartRate" && (a.value > 150 || a.value < 40)
-    );
-    if (hasLowOxygen || hasExtremeHR || anomalies.length >= 2) {
-      severity = SEVERITY.HIGH;
-    }
+    fencesSnap.forEach((doc) => {
+      const fence = doc.data();
+      const cLat = toNumber(fence.centerLatitude, NaN);
+      const cLng = toNumber(fence.centerLongitude, NaN);
+      const radius = toNumber(fence.radiusMeters, 0);
+      if (!isValidCoord(cLat, cLng) || radius <= 0) return;
 
-    // 建立警報
-    await createAlert(userId, "health_anomaly", alertMsg, severity, {
-      recordId,
-      anomalies,
-    });
+      const distance = haversineDistance(latitude, longitude, cLat, cLng);
+      const inside = distance <= radius;
+      newState[doc.id] = inside;
 
-    // 通知照護者
-    const profileSnap = await db.ref(`users/${userId}/profile`).once("value");
-    const userName = (profileSnap.val() || {}).name || userId;
-
-    await notifyCaregivers(
-      userId,
-      `⚠️ ${userName} 健康異常`,
-      alertMsg,
-      { alertType: "health_anomaly", severity }
-    );
-
-    return null;
-  });
-
-// ===== 4. 定時用藥提醒 =====
-
-/**
- * 定時用藥提醒
- * 每分鐘執行一次，檢查是否有需要提醒的用藥排程
- * 使用 Cloud Scheduler，每分鐘觸發一次
- */
-exports.scheduledMedicationReminder = functions.pubsub
-  .schedule("every 1 minutes")
-  .timeZone("Asia/Taipei")
-  .onRun(async (context) => {
-    // 取得目前時間（HH:mm 格式，用於比對用藥時間）
-    const now = new Date();
-    const currentTime = now.toLocaleTimeString("zh-TW", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      timeZone: "Asia/Taipei",
-    });
-
-    console.log(`檢查用藥提醒，目前時間：${currentTime}`);
-
-    // 讀取所有用戶
-    const usersSnap = await db.ref("users").once("value");
-    const users = usersSnap.val() || {};
-
-    for (const [userId, userData] of Object.entries(users)) {
-      if (!userData.medications) continue;
-
-      const dueMedications = [];
-
-      // 檢查每個用藥設定
-      for (const [medId, med] of Object.entries(userData.medications)) {
-        if (!med.active) continue;
-
-        // 用藥時間可能有多個，以逗號分隔（如 "08:00,18:00"）
-        const schedules = med.schedule.split(",").map((s) => s.trim());
-
-        if (schedules.includes(currentTime)) {
-          dueMedications.push(med);
-        }
+      // 僅在「先前在圍欄內 → 現在在圍欄外」時觸發；
+      // 首次無狀態時只記錄狀態、不發警報
+      if (prevState[doc.id] === true && !inside) {
+        exited.push({ name: fence.name || "安全區域", distance, radius });
       }
+    });
 
-      if (dueMedications.length === 0) continue;
+    // 更新圍欄內外狀態（僅保留目前啟用的圍欄）
+    await stateRef.set(Object.keys(newState).length > 0 ? newState : null);
 
-      // 組合提醒訊息
-      const medList = dueMedications
-        .map((m) => `${m.name} ${m.dosage}`)
-        .join("、");
-      const reminderMsg = `請記得服用：${medList}`;
-
-      console.log(`用戶 ${userId} 用藥提醒：${reminderMsg}`);
-
-      // 寫入通知紀錄
-      const notifId = `notif_med_${Date.now()}`;
-      const timestamp = now.toISOString().replace("T", " ").substring(0, 19);
-
-      await db.ref(`notifications/${userId}/${notifId}`).set({
-        type: "medication_reminder",
-        targetUserId: userId,
-        timestamp,
-        title: "💊 用藥提醒",
-        body: reminderMsg,
-        read: false,
-        medications: dueMedications.map((m) => m.name),
+    if (exited.length > 0) {
+      const names = exited.map((f) => f.name).join("、");
+      const detail = exited
+        .map((f) => `${f.name}：距中心 ${Math.round(f.distance)} 公尺（半徑 ${Math.round(f.radius)} 公尺）`)
+        .join("；");
+      await raiseAlert(elderId, {
+        type: ALERT_TYPE.GEOFENCE_EXIT,
+        severity: SEVERITY.HIGH,
+        title: "地理圍欄警報",
+        message: `長者已離開${names}。${detail}`,
+        latitude,
+        longitude,
+        createdAtMs: tsMs,
       });
-
-      // 發送推播通知給用戶裝置和照護者
-      if (userData.profile && userData.profile.fcmToken) {
-        try {
-          await messaging.send({
-            notification: { title: "💊 用藥提醒", body: reminderMsg },
-            token: userData.profile.fcmToken,
-          });
-        } catch (err) {
-          console.error(`發送用藥提醒給用戶 ${userId} 失敗：`, err);
-        }
-      }
-
-      // 同時通知照護者
-      await notifyCaregivers(userId, "💊 用藥提醒", `${(userData.profile || {}).name || userId}：${reminderMsg}`);
     }
 
     return null;
   });
 
+// ===== 3. 跌倒事件 =====
+
+exports.onFallEventCreate = functions.database
+  .ref("/users/{elderId}/fallEvents/{pushId}")
+  .onCreate(async (snapshot, context) => {
+    const elderId = context.params.elderId;
+    const data = snapshot.val() || {};
+    const tsMs = resolveTimestampMs(data);
+
+    const lat = toNumber(data.latitude, NaN);
+    const lng = toNumber(data.longitude, NaN);
+    const hasCoord = data.gpsValid !== false && isValidCoord(lat, lng);
+    const confidence = toNumber(data.confidence, NaN);
+
+    console.log(`偵測到長者 ${elderId} 跌倒事件：${context.params.pushId}`);
+
+    let message = "偵測到疑似跌倒，請立即確認長者狀況！";
+    if (hasCoord) {
+      message += `位置：${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    } else {
+      message += "（目前無 GPS 定位）";
+    }
+    if (Number.isFinite(confidence)) {
+      message += `，信心度 ${Math.round(confidence * (confidence <= 1 ? 100 : 1))}%`;
+    }
+
+    await raiseAlert(elderId, {
+      type: ALERT_TYPE.FALL,
+      severity: SEVERITY.CRITICAL,
+      title: "跌倒警報",
+      message,
+      latitude: hasCoord ? lat : null,
+      longitude: hasCoord ? lng : null,
+      createdAtMs: tsMs,
+    });
+
+    return null;
+  });
+
+// ===== 4. 定時提醒檢查（Firestore reminders）=====
+
 /**
- * HTTP 端點：手動觸發健康狀態檢查（供管理後台使用）
+ * 將 epoch 毫秒轉為台灣時間的各欄位
  */
+function taipeiParts(ms) {
+  const d = new Date(ms + TAIPEI_OFFSET_MS);
+  return {
+    minuteOfDay: d.getUTCHours() * 60 + d.getUTCMinutes(),
+    weekday: d.getUTCDay(),
+    date: d.getUTCDate(),
+  };
+}
+
+/**
+ * 判斷週期性提醒在 (fromMs, nowMs] 視窗內是否到期
+ */
+function isRecurringDue(reminder, fromMs, nowMs) {
+  const schedMs = reminder.scheduledTime.toMillis();
+  if (schedMs > nowMs) return false; // 尚未開始
+
+  const sched = taipeiParts(schedMs);
+  // 逐分鐘檢查視窗（視窗最多 10 分鐘，成本低）
+  for (let t = nowMs; t > fromMs; t -= 60 * 1000) {
+    const cur = taipeiParts(t);
+    if (cur.minuteOfDay !== sched.minuteOfDay) continue;
+    switch (reminder.recurringPattern) {
+      case "daily":
+        return true;
+      case "weekly":
+        if (cur.weekday === sched.weekday) return true;
+        break;
+      case "monthly":
+        if (cur.date === sched.date) return true;
+        break;
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
+exports.scheduledReminderCheck = functions.pubsub
+  .schedule(`every ${REMINDER_CHECK_MINUTES} minutes`)
+  .timeZone("Asia/Taipei")
+  .onRun(async () => {
+    const nowMs = Date.now();
+    const fromMs = nowMs - REMINDER_LOOKBACK_MS;
+
+    // 單次提醒：scheduledTime 落在回溯視窗內
+    const oneTimeSnap = await firestore
+      .collection(COL.REMINDERS)
+      .where("scheduledTime", ">", Timestamp.fromMillis(fromMs))
+      .where("scheduledTime", "<=", Timestamp.fromMillis(nowMs))
+      .get();
+
+    // 週期性提醒：逐筆判斷時間
+    const recurringSnap = await firestore
+      .collection(COL.REMINDERS)
+      .where("isRecurring", "==", true)
+      .get();
+
+    const due = new Map();
+    oneTimeSnap.forEach((doc) => {
+      const r = doc.data();
+      if (r.isRecurring === true || r.isCompleted === true) return;
+      due.set(doc.id, { ref: doc.ref, data: r });
+    });
+    recurringSnap.forEach((doc) => {
+      const r = doc.data();
+      if (!(r.scheduledTime instanceof Timestamp)) return;
+      if (isRecurringDue(r, fromMs, nowMs)) {
+        due.set(doc.id, { ref: doc.ref, data: r });
+      }
+    });
+
+    let sent = 0;
+    for (const { ref, data } of due.values()) {
+      // 去重：回溯視窗內已通知過則略過
+      const last = data.lastNotifiedAt;
+      if (last instanceof Timestamp && nowMs - last.toMillis() < REMINDER_LOOKBACK_MS) {
+        continue;
+      }
+      if (!data.userId) continue;
+
+      const title = `提醒：${data.title || "排程提醒"}`;
+      const body = data.description || "時間到了，請留意長者的排程事項。";
+      await notifyCaregivers(data.userId, title, body, {
+        reminderId: ref.id,
+        type: "reminder",
+        reminderType: data.type || "other",
+      });
+      await ref.update({ lastNotifiedAt: Timestamp.fromMillis(nowMs) });
+      sent++;
+    }
+
+    console.log(`提醒檢查完成：共 ${due.size} 筆到期，已推播 ${sent} 筆`);
+    return null;
+  });
+
+// ===== 5. Callable：手動健康狀態檢查 =====
+
 exports.manualHealthCheck = functions.https.onCall(async (data, context) => {
-  // 驗證呼叫者身份
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "必須登入才能執行此操作");
   }
 
-  const userId = data.userId;
-  if (!userId) {
+  const elderId = data && data.userId;
+  if (typeof elderId !== "string" || elderId.length === 0) {
     throw new functions.https.HttpsError("invalid-argument", "必須提供 userId");
   }
 
-  // 讀取最新健康數據
-  const healthSnap = await db
-    .ref(`users/${userId}/healthData`)
-    .orderByChild("timestamp")
-    .limitToLast(1)
-    .once("value");
+  // 僅允許負責此長者的照護者查詢
+  const cgDoc = await firestore.collection(COL.CAREGIVERS).doc(context.auth.uid).get();
+  const elderIds = cgDoc.exists ? (cgDoc.get("elderIds") || []) : [];
+  if (!Array.isArray(elderIds) || !elderIds.includes(elderId)) {
+    throw new functions.https.HttpsError("permission-denied", "您沒有權限查詢此長者的資料");
+  }
 
-  const records = healthSnap.val();
-  if (!records) {
+  const latestSnap = await rtdb.ref(`users/${elderId}/latest`).once("value");
+  const latest = latestSnap.val();
+  if (!latest) {
     return { status: "no_data", message: "找不到健康數據" };
   }
 
-  const latestRecord = Object.values(records)[0];
   const anomalies = [];
-
-  for (const [metric, threshold] of Object.entries(HEALTH_THRESHOLDS)) {
-    const value = latestRecord[metric];
-    if (value !== undefined && (value < threshold.min || value > threshold.max)) {
-      anomalies.push({ metric, label: threshold.label, value });
+  const hr = toNumber(latest.heartRate, 0);
+  const spO2 = toNumber(latest.spO2, 0);
+  if (latest.healthValid !== false) {
+    if (hr > 0 && (hr < HEART_RATE_MIN || hr > HEART_RATE_MAX)) {
+      anomalies.push({ type: ALERT_TYPE.ABNORMAL_HEART_RATE, label: "心率", value: hr });
+    }
+    if (spO2 > 0 && spO2 < SPO2_MIN) {
+      anomalies.push({ type: ALERT_TYPE.LOW_SPO2, label: "血氧", value: spO2 });
     }
   }
 
   return {
     status: anomalies.length > 0 ? "anomaly_detected" : "normal",
-    latestRecord,
+    latest,
     anomalies,
     checkedAt: new Date().toISOString(),
   };

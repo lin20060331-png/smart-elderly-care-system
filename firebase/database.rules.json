@@ -1,0 +1,16 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$elderId": {
+        "healthData": {
+          ".indexOn": ["timestamp"]
+        },
+        "fallEvents": {
+          ".indexOn": ["timestamp"]
+        }
+      }
+    }
+  }
+}

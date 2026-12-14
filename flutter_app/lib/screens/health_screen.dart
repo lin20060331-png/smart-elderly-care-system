@@ -1,5 +1,7 @@
-/// 健康数据页面 - 图表展示心率、血氧、步数、睡眠历史趋势
+/// 健康資料頁面 - 以圖表呈現心率、血氧、步數的歷史趨勢
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -19,43 +21,42 @@ class HealthScreen extends StatefulWidget {
 class _HealthScreenState extends State<HealthScreen>
     with SingleTickerProviderStateMixin {
   final FirebaseService _firebaseService = FirebaseService();
-  static const String _demoUserId = 'demo_user_001';
 
   late TabController _tabController;
+  StreamSubscription<HealthData?>? _latestSub;
   HealthData? _latestData;
   List<HealthData> _historyData = [];
   bool _isLoading = true;
-  int _selectedDays = 7; // 默认展示 7 天数据
+  int _selectedDays = 7; // 預設顯示 7 天資料
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _loadData();
   }
 
-  /// 加载健康数据
+  /// 載入健康資料
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+    // 監聽最新資料
+    _latestSub = _firebaseService
+        .streamLatestHealthData(AppConfig.ELDER_ID)
+        .listen((data) {
+      if (mounted) setState(() => _latestData = data);
+    }, onError: (e) => debugPrint('健康資料監聽失敗: $e'));
 
-    // 监听最新数据
-    _firebaseService.streamLatestHealthData(_demoUserId).listen((data) {
-      if (mounted) {
-        setState(() => _latestData = data);
-      }
-    });
-
-    // 加载历史数据
+    // 載入歷史資料
     await _loadHistory();
   }
 
-  /// 加载指定天数的历史数据
+  /// 載入指定天數的歷史資料
   Future<void> _loadHistory() async {
+    if (!_isLoading) setState(() => _isLoading = true);
     try {
       final now = DateTime.now();
       final startDate = now.subtract(Duration(days: _selectedDays));
       final history = await _firebaseService.getHealthHistory(
-        _demoUserId,
+        AppConfig.ELDER_ID,
         startDate: startDate,
         endDate: now,
       );
@@ -69,7 +70,7 @@ class _HealthScreenState extends State<HealthScreen>
       if (mounted) {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('加载数据失败: $e')),
+          SnackBar(content: Text('載入資料失敗：$e')),
         );
       }
     }
@@ -77,6 +78,7 @@ class _HealthScreenState extends State<HealthScreen>
 
   @override
   void dispose() {
+    _latestSub?.cancel();
     _tabController.dispose();
     super.dispose();
   }
@@ -85,24 +87,23 @@ class _HealthScreenState extends State<HealthScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('健康数据'),
+        title: const Text('健康資料'),
         bottom: TabBar(
           controller: _tabController,
           tabs: const [
             Tab(text: '心率', icon: Icon(Icons.favorite, size: 18)),
             Tab(text: '血氧', icon: Icon(Icons.air, size: 18)),
-            Tab(text: '步数', icon: Icon(Icons.directions_walk, size: 18)),
-            Tab(text: '睡眠', icon: Icon(Icons.bedtime, size: 18)),
+            Tab(text: '步數', icon: Icon(Icons.directions_walk, size: 18)),
           ],
         ),
       ),
       body: Column(
         children: [
-          // 实时健康数据概览
+          // 即時健康資料概覽
           _buildCurrentDataBar(),
-          // 时间范围选择
+          // 時間範圍選擇
           _buildTimeRangeSelector(),
-          // 图表区域
+          // 圖表區域
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -112,34 +113,28 @@ class _HealthScreenState extends State<HealthScreen>
                       _buildChartView(
                         dataExtractor: (d) => d.heartRate.toDouble(),
                         color: Colors.red,
-                        label: '心率 (bpm)',
-                        minY: 40,
-                        maxY: 140,
+                        label:
+                            '心率 (bpm)　正常範圍 ${AppConfig.HEART_RATE_MIN}–${AppConfig.HEART_RATE_MAX}',
+                        minY: 30,
+                        maxY: 160,
                         normalMin: AppConfig.HEART_RATE_MIN.toDouble(),
                         normalMax: AppConfig.HEART_RATE_MAX.toDouble(),
                       ),
                       _buildChartView(
                         dataExtractor: (d) => d.spO2,
                         color: Colors.blue,
-                        label: '血氧 (%)',
-                        minY: 85,
+                        label:
+                            '血氧 (%)　低於 ${AppConfig.SPO2_MIN.toStringAsFixed(0)}% 視為異常',
+                        minY: 80,
                         maxY: 100,
                         normalMin: AppConfig.SPO2_MIN,
-                        normalMax: 100,
                       ),
                       _buildChartView(
                         dataExtractor: (d) => d.steps.toDouble(),
                         color: Colors.green,
-                        label: '步数',
+                        label: '步數',
                         minY: 0,
-                        maxY: null, // 自动计算
-                      ),
-                      _buildChartView(
-                        dataExtractor: (d) => d.sleepHours,
-                        color: Colors.indigo,
-                        label: '睡眠 (小时)',
-                        minY: 0,
-                        maxY: 12,
+                        maxY: null, // 自動計算
                       ),
                     ],
                   ),
@@ -149,7 +144,7 @@ class _HealthScreenState extends State<HealthScreen>
     );
   }
 
-  /// 顶部实时数据栏
+  /// 頂部即時資料列
   Widget _buildCurrentDataBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -168,7 +163,7 @@ class _HealthScreenState extends State<HealthScreen>
           Expanded(
             child: HealthCard(
               title: '血氧',
-              value: _latestData?.spO2.toStringAsFixed(1) ?? '--',
+              value: _latestData?.spO2.toStringAsFixed(0) ?? '--',
               unit: '%',
               icon: Icons.air,
               color: Colors.blue,
@@ -180,16 +175,16 @@ class _HealthScreenState extends State<HealthScreen>
     );
   }
 
-  /// 时间范围选择器
+  /// 時間範圍選擇器
   Widget _buildTimeRangeSelector() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          const Text('时间范围:', style: TextStyle(fontWeight: FontWeight.w500)),
+          const Text('時間範圍：', style: TextStyle(fontWeight: FontWeight.w500)),
           const SizedBox(width: 8),
           ...[1, 7, 30].map((days) {
-            final label = days == 1 ? '今日' : '$days天';
+            final label = days == 1 ? '24 小時' : '$days 天';
             return Padding(
               padding: const EdgeInsets.only(right: 8),
               child: ChoiceChip(
@@ -209,7 +204,7 @@ class _HealthScreenState extends State<HealthScreen>
     );
   }
 
-  /// 构建图表视图
+  /// 建立圖表
   Widget _buildChartView({
     required double Function(HealthData) dataExtractor,
     required Color color,
@@ -226,21 +221,43 @@ class _HealthScreenState extends State<HealthScreen>
           children: [
             Icon(Icons.show_chart, size: 64, color: Colors.grey),
             SizedBox(height: 16),
-            Text('暂无数据', style: TextStyle(color: Colors.grey, fontSize: 16)),
+            Text('目前沒有資料', style: TextStyle(color: Colors.grey, fontSize: 16)),
           ],
         ),
       );
     }
 
-    // 提取数据点
+    // 擷取資料點
     final spots = <FlSpot>[];
     for (var i = 0; i < _historyData.length; i++) {
       spots.add(FlSpot(i.toDouble(), dataExtractor(_historyData[i])));
     }
 
-    // 自动计算 maxY
-    final calculatedMaxY = maxY ??
+    // 自動計算 maxY，並確保 maxY > minY（避免格線間距為 0）
+    var calculatedMaxY = maxY ??
         (spots.map((s) => s.y).reduce((a, b) => a > b ? a : b) * 1.2);
+    if (calculatedMaxY <= minY) calculatedMaxY = minY + 10;
+
+    final dateFormat =
+        _selectedDays == 1 ? DateFormat('HH:mm') : DateFormat('MM/dd');
+
+    // 正常範圍參考線
+    final referenceLines = <HorizontalLine>[
+      if (normalMin != null)
+        HorizontalLine(
+          y: normalMin,
+          color: Colors.orange.withOpacity(0.7),
+          strokeWidth: 1,
+          dashArray: [5, 5],
+        ),
+      if (normalMax != null)
+        HorizontalLine(
+          y: normalMax,
+          color: Colors.orange.withOpacity(0.7),
+          strokeWidth: 1,
+          dashArray: [5, 5],
+        ),
+    ];
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -256,27 +273,16 @@ class _HealthScreenState extends State<HealthScreen>
               LineChartData(
                 minY: minY,
                 maxY: calculatedMaxY,
+                extraLinesData:
+                    ExtraLinesData(horizontalLines: referenceLines),
                 gridData: FlGridData(
                   show: true,
                   drawVerticalLine: false,
                   horizontalInterval: (calculatedMaxY - minY) / 5,
-                  getDrawingHorizontalLine: (value) {
-                    // 在正常范围边界绘制参考线
-                    if ((normalMin != null &&
-                            (value - normalMin).abs() < 1) ||
-                        (normalMax != null &&
-                            (value - normalMax).abs() < 1)) {
-                      return FlLine(
-                        color: Colors.orange.withOpacity(0.5),
-                        strokeWidth: 1,
-                        dashArray: [5, 5],
-                      );
-                    }
-                    return FlLine(
-                      color: Colors.grey.withOpacity(0.15),
-                      strokeWidth: 1,
-                    );
-                  },
+                  getDrawingHorizontalLine: (value) => FlLine(
+                    color: Colors.grey.withOpacity(0.15),
+                    strokeWidth: 1,
+                  ),
                 ),
                 titlesData: FlTitlesData(
                   rightTitles: const AxisTitles(
@@ -296,7 +302,7 @@ class _HealthScreenState extends State<HealthScreen>
                           return Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: Text(
-                              DateFormat('MM/dd').format(
+                              dateFormat.format(
                                 _historyData[index].recordedAt,
                               ),
                               style: const TextStyle(fontSize: 10),
@@ -343,7 +349,7 @@ class _HealthScreenState extends State<HealthScreen>
                                 .format(_historyData[index].recordedAt)
                             : '';
                         return LineTooltipItem(
-                          '$time\n${spot.y.toStringAsFixed(1)}',
+                          '$time\n${spot.y.toStringAsFixed(0)}',
                           TextStyle(color: color, fontWeight: FontWeight.bold),
                         );
                       }).toList();

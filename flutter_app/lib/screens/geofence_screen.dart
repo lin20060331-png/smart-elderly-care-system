@@ -1,4 +1,7 @@
-/// 地理围栏管理页面 - 添加、编辑、删除安全区域
+/// 地理圍欄管理頁面 - 新增、編輯、刪除安全區域
+///
+/// 圍欄只寫入 Firestore `geofences`；越界判斷由 Cloud Functions
+/// 依 ESP32 回傳的長者 GPS 位置執行，並僅在「圍欄內 → 圍欄外」時發出警報。
 library;
 
 import 'package:flutter/material.dart';
@@ -19,23 +22,22 @@ class GeofenceScreen extends StatefulWidget {
 class _GeofenceScreenState extends State<GeofenceScreen> {
   final FirebaseService _firebaseService = FirebaseService();
   final LocationService _locationService = LocationService();
-  static const String _demoUserId = 'demo_user_001';
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('安全围栏管理'),
+        title: const Text('安全圍欄管理'),
         actions: [
           IconButton(
             onPressed: () => _showAddGeofenceSheet(context),
             icon: const Icon(Icons.add_location_alt),
-            tooltip: '新增围栏',
+            tooltip: '新增圍欄',
           ),
         ],
       ),
       body: StreamBuilder<List<GeofenceData>>(
-        stream: _firebaseService.streamGeofences(_demoUserId),
+        stream: _firebaseService.streamGeofences(AppConfig.ELDER_ID),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -51,19 +53,19 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                   Icon(Icons.fence, size: 80, color: Colors.grey[300]),
                   const SizedBox(height: 16),
                   Text(
-                    '暂未设置安全围栏',
+                    '尚未設定安全圍欄',
                     style: TextStyle(fontSize: 18, color: Colors.grey[500]),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '设置安全围栏后，老人离开区域时将自动告警',
+                    '設定安全圍欄後，長者離開區域時將自動發出警報',
                     style: TextStyle(color: Colors.grey[400]),
                   ),
                   const SizedBox(height: 24),
                   ElevatedButton.icon(
                     onPressed: () => _showAddGeofenceSheet(context),
                     icon: const Icon(Icons.add),
-                    label: const Text('添加围栏'),
+                    label: const Text('新增圍欄'),
                   ),
                 ],
               ),
@@ -87,14 +89,14 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     );
   }
 
-  /// 围栏列表项
+  /// 圍欄列表項
   Widget _buildGeofenceTile(GeofenceData fence) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Column(
         children: [
-          // 围栏地图预览
+          // 圍欄地圖預覽
           ClipRRect(
             borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
             child: SizedBox(
@@ -134,7 +136,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
               ),
             ),
           ),
-          // 围栏信息
+          // 圍欄資訊
           Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -154,14 +156,14 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '半径: ${fence.radiusMeters.toInt()} 米',
+                            '半徑：${fence.radiusMeters.toInt()} 公尺',
                             style: TextStyle(
                               color: Colors.grey[600],
                               fontSize: 13,
                             ),
                           ),
                           Text(
-                            '坐标: ${fence.centerLatitude.toStringAsFixed(4)}, ${fence.centerLongitude.toStringAsFixed(4)}',
+                            '座標：${fence.centerLatitude.toStringAsFixed(4)}, ${fence.centerLongitude.toStringAsFixed(4)}',
                             style: TextStyle(
                               color: Colors.grey[500],
                               fontSize: 12,
@@ -170,7 +172,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                         ],
                       ),
                     ),
-                    // 激活/停用开关
+                    // 啟用/停用開關
                     Column(
                       children: [
                         Switch(
@@ -182,7 +184,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                           activeColor: Colors.green,
                         ),
                         Text(
-                          fence.isActive ? '已激活' : '已停用',
+                          fence.isActive ? '已啟用' : '已停用',
                           style: TextStyle(
                             fontSize: 11,
                             color: fence.isActive
@@ -195,19 +197,19 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                // 操作按钮行
+                // 操作按鈕行
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     TextButton.icon(
                       onPressed: () => _showEditGeofenceSheet(context, fence),
                       icon: const Icon(Icons.edit, size: 18),
-                      label: const Text('编辑'),
+                      label: const Text('編輯'),
                     ),
                     TextButton.icon(
                       onPressed: () => _confirmDelete(context, fence),
                       icon: const Icon(Icons.delete, size: 18),
-                      label: const Text('删除'),
+                      label: const Text('刪除'),
                       style: TextButton.styleFrom(foregroundColor: Colors.red),
                     ),
                   ],
@@ -220,7 +222,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     );
   }
 
-  /// 根据半径计算合适的缩放级别
+  /// 依半徑計算合適的縮放等級
   double _calculateZoomLevel(double radiusMeters) {
     if (radiusMeters <= 100) return 17;
     if (radiusMeters <= 500) return 15;
@@ -229,17 +231,17 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     return 11;
   }
 
-  /// 新增围栏底部弹出表单
+  /// 新增圍欄（底部表單）
   void _showAddGeofenceSheet(BuildContext context) {
     _showGeofenceForm(context, null);
   }
 
-  /// 编辑围栏
+  /// 編輯圍欄
   void _showEditGeofenceSheet(BuildContext context, GeofenceData fence) {
     _showGeofenceForm(context, fence);
   }
 
-  /// 围栏表单（新增/编辑共用）
+  /// 圍欄表單（新增/編輯共用）
   void _showGeofenceForm(BuildContext context, GeofenceData? existing) {
     final nameController =
         TextEditingController(text: existing?.name ?? '');
@@ -273,7 +275,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      existing != null ? '编辑围栏' : '新增安全围栏',
+                      existing != null ? '編輯圍欄' : '新增安全圍欄',
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
@@ -283,8 +285,8 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                     TextField(
                       controller: nameController,
                       decoration: const InputDecoration(
-                        labelText: '围栏名称',
-                        hintText: '例如：家（小区）',
+                        labelText: '圍欄名稱',
+                        hintText: '例如：住家社區',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.label),
                       ),
@@ -297,7 +299,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                             controller: latController,
                             keyboardType: TextInputType.number,
                             decoration: const InputDecoration(
-                              labelText: '纬度',
+                              labelText: '緯度',
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -308,7 +310,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                             controller: lngController,
                             keyboardType: TextInputType.number,
                             decoration: const InputDecoration(
-                              labelText: '经度',
+                              labelText: '經度',
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -316,30 +318,58 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    // 使用当前位置按钮
-                    TextButton.icon(
-                      onPressed: () async {
-                        final position =
-                            await _locationService.getCurrentPosition();
-                        if (position != null) {
-                          latController.text =
-                              position.latitude.toStringAsFixed(6);
-                          lngController.text =
-                              position.longitude.toStringAsFixed(6);
-                        }
-                      },
-                      icon: const Icon(Icons.my_location, size: 18),
-                      label: const Text('使用当前位置'),
+                    // 快速填入座標
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () async {
+                            final location = await _firebaseService
+                                .streamLatestLocation(AppConfig.ELDER_ID)
+                                .first;
+                            if (location != null) {
+                              latController.text =
+                                  location.latitude.toStringAsFixed(6);
+                              lngController.text =
+                                  location.longitude.toStringAsFixed(6);
+                            } else if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                const SnackBar(content: Text('尚無長者位置資料')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.person_pin_circle, size: 18),
+                          label: const Text('使用長者最新位置'),
+                        ),
+                        TextButton.icon(
+                          onPressed: () async {
+                            final position =
+                                await _locationService.getCurrentPosition();
+                            if (position != null) {
+                              latController.text =
+                                  position.latitude.toStringAsFixed(6);
+                              lngController.text =
+                                  position.longitude.toStringAsFixed(6);
+                            } else if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                const SnackBar(content: Text('無法取得本機位置，請確認定位權限')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.my_location, size: 18),
+                          label: const Text('使用本機位置'),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
-                    // 半径滑块
-                    Text('安全半径: ${radius.toInt()} 米'),
+                    // 半徑滑桿
+                    Text('安全半徑：${radius.toInt()} 公尺'),
                     Slider(
                       value: radius,
                       min: AppConfig.MIN_GEOFENCE_RADIUS,
                       max: AppConfig.MAX_GEOFENCE_RADIUS,
                       divisions: 99,
-                      label: '${radius.toInt()} 米',
+                      label: '${radius.toInt()} 公尺',
                       onChanged: (val) {
                         setModalState(() => radius = val);
                       },
@@ -352,14 +382,14 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                         onPressed: () {
                           _saveGeofence(
                             context: ctx,
-                            existingId: existing?.id,
+                            existing: existing,
                             name: nameController.text,
                             lat: double.tryParse(latController.text),
                             lng: double.tryParse(lngController.text),
                             radius: radius,
                           );
                         },
-                        child: Text(existing != null ? '保存修改' : '创建围栏'),
+                        child: Text(existing != null ? '儲存修改' : '建立圍欄'),
                       ),
                     ),
                   ],
@@ -372,52 +402,69 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     );
   }
 
-  /// 保存围栏数据
-  void _saveGeofence({
+  /// 儲存圍欄資料
+  Future<void> _saveGeofence({
     required BuildContext context,
-    String? existingId,
+    GeofenceData? existing,
     required String name,
     required double? lat,
     required double? lng,
     required double radius,
-  }) {
+  }) async {
     if (name.trim().isEmpty) {
       ScaffoldMessenger.of(this.context).showSnackBar(
-        const SnackBar(content: Text('请输入围栏名称')),
+        const SnackBar(content: Text('請輸入圍欄名稱')),
       );
       return;
     }
-    if (lat == null || lng == null) {
+    if (lat == null ||
+        lng == null ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180) {
       ScaffoldMessenger.of(this.context).showSnackBar(
-        const SnackBar(content: Text('请输入有效的坐标')),
+        const SnackBar(content: Text('請輸入有效的座標')),
       );
       return;
     }
 
-    final fence = GeofenceData(
-      id: existingId ?? const Uuid().v4(),
-      userId: _demoUserId,
-      name: name.trim(),
-      centerLatitude: lat,
-      centerLongitude: lng,
-      radiusMeters: radius,
-    );
+    // 編輯時保留原本的啟用狀態與建立時間
+    final fence = existing != null
+        ? existing.copyWith(
+            name: name.trim(),
+            centerLatitude: lat,
+            centerLongitude: lng,
+            radiusMeters: radius,
+          )
+        : GeofenceData(
+            id: const Uuid().v4(),
+            userId: AppConfig.ELDER_ID,
+            name: name.trim(),
+            centerLatitude: lat,
+            centerLongitude: lng,
+            radiusMeters: radius,
+          );
 
-    _firebaseService.saveGeofence(fence);
+    final messenger = ScaffoldMessenger.of(this.context);
     Navigator.pop(context);
-
-    ScaffoldMessenger.of(this.context).showSnackBar(
-      SnackBar(content: Text(existingId != null ? '围栏已更新' : '围栏已创建')),
-    );
+    try {
+      await _firebaseService.saveGeofence(fence);
+      messenger.showSnackBar(
+        SnackBar(content: Text(existing != null ? '圍欄已更新' : '圍欄已建立')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('儲存失敗：$e')));
+    }
   }
 
-  /// 删除确认对话框
+  /// 刪除確認對話框
   void _confirmDelete(BuildContext context, GeofenceData fence) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('确认删除'),
-        content: Text('确定删除安全围栏「${fence.name}」？\n删除后将不再监测该区域。'),
+        title: const Text('確認刪除'),
+        content: Text('確定刪除安全圍欄「${fence.name}」？\n刪除後將不再監控該區域。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -428,11 +475,11 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
               Navigator.pop(ctx);
               _firebaseService.deleteGeofence(fence.id);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('围栏已删除')),
+                const SnackBar(content: Text('圍欄已刪除')),
               );
             },
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('删除'),
+            child: const Text('刪除'),
           ),
         ],
       ),

@@ -1,4 +1,8 @@
-# 智慧照護系統 (Smart Elderly Care System)
+# 智慧長者照護系統（Smart Elderly Care System）
+
+> 🏆 **2026 智慧醫護創新科技全國應用大賽　創新科技組　第二名**
+
+結合 ESP32 穿戴裝置、TFLite 跌倒偵測模型、Firebase 雲端與 Flutter 照護者 App 的長者安全照護系統：長者跌倒、走失或心率血氧異常時，照護者能即時透過 App 推播與 LINE 收到警報。
 
 ## 目錄
 
@@ -23,15 +27,24 @@
 ### 系統架構
 
 ```
-+------------------+       +-----------------+       +------------------+
-|   ESP32 穿戴裝置  | ----> |  Firebase 雲端   | <---- |  Flutter APP      |
-|  (感測器資料採集)  |       |  (資料儲存/運算)  |       |  (照護者介面)      |
-+------------------+       +-----------------+       +------------------+
-        |                         |
-        v                         v
-  LINE Notify             Cloud Functions
-  (緊急通知)              (自動化處理)
++------------------+  RTDB   +----------------------+ Firestore +------------------+
+|  ESP32 穿戴裝置   | ------> |  Firebase             | --------> |  Flutter 照護者 App |
+| GPS／IMU／心率血氧 |         |  Realtime Database    |   + FCM   | 地圖／健康圖表／警報 |
+| TFLite 跌倒偵測   |         |  → Cloud Functions    |  推播     | 電子圍欄／用藥提醒   |
++------------------+         |  （警報判斷、圍欄檢查） |           +------------------+
+        |                    +----------------------+
+        v
+  LINE Messaging API（緊急通知）
 ```
+
+資料流程：
+
+1. ESP32 將感測資料寫入 Realtime Database（`/users/{長者ID}/latest`、`healthData`、`location`、`fallEvents`）。
+2. Cloud Functions 監聽上述節點，將資料整理寫入 Firestore（`health_records`、`locations`），並判斷心率血氧異常、跌倒、離開電子圍欄，產生 `alerts` 並以 FCM 推播給照護者。
+3. Flutter App 以匿名登入，讀取 Firestore 顯示即時狀態，並可設定電子圍欄與用藥提醒。
+4. 跌倒與異常事件同時由 ESP32 直接透過 LINE Messaging API 通知家屬。
+
+完整欄位定義請見 [`firebase/database_structure.json`](firebase/database_structure.json)。
 
 ### 核心功能
 
@@ -41,15 +54,15 @@
 | 跌倒偵測 | MPU6050 加速度計 + TFLite AI 模型判定跌倒事件 |
 | 心率血氧監測 | MAX30102 感測器即時量測心率與 SpO2 |
 | 電子圍欄 | 設定安全區域，越界時自動發送警報 |
-| 用藥提醒 | Cloud Functions 定時推播用藥通知 |
-| LINE 緊急通知 | 跌倒、健康異常、越界等事件即時推送至 LINE |
+| 用藥提醒 | Cloud Functions 每 5 分鐘檢查到期提醒並推播 |
+| LINE 緊急通知 | 跌倒、健康異常等事件透過 LINE Messaging API 即時推送 |
 | 雲端資料同步 | 所有感測器資料即時同步至 Firebase |
 | 照護者 APP | Flutter 跨平台應用，提供地圖、健康圖表、警報歷史等介面 |
 
 ### 專案目錄結構
 
 ```
-output/
+smart-elderly-care-system/
 ├── esp32/
 │   └── smart_care_system/       # ESP32 Arduino 韌體
 │       ├── smart_care_system.ino # 主程式
@@ -60,23 +73,32 @@ output/
 │   │   ├── config/app_config.dart # 應用設定
 │   │   ├── screens/              # 各功能頁面
 │   │   └── services/             # 服務層
-│   └── pubspec.yaml              # Flutter 依賴宣告
+│   ├── pubspec.yaml              # Flutter 依賴宣告
+│   └── SETUP.md                  # App 建置步驟（產生 android/ios、flutterfire configure）
 ├── firebase/
-│   ├── cloud_functions/index.js  # Cloud Functions
-│   ├── firebase_rules.json       # Realtime Database 規則
-│   └── firestore_rules.txt       # Firestore 安全規則
+│   ├── firebase.json             # Firebase CLI 部署設定
+│   ├── .firebaserc               # 專案 ID（請改成自己的）
+│   ├── cloud_functions/          # Cloud Functions（index.js、package.json）
+│   ├── database.rules.json       # Realtime Database 規則
+│   ├── firestore.rules           # Firestore 安全規則
+│   ├── firestore.indexes.json    # Firestore 複合索引
+│   └── database_structure.json   # 資料結構說明
 └── ai_model/
     ├── train_fall_detection.py   # AI 模型訓練腳本
+    ├── convert_to_header.py      # 將 .tflite 轉為 ESP32 標頭檔
     ├── requirements.txt          # Python 依賴
     └── README.md                 # 模型說明
 ```
+
+
 ## 2. 注意事項
 
 ### 2.1 安全性
 
-- **API 金鑰與密鑰禁止寫死於正式環境**：`config.h` 中的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_NOTIFY_TOKEN` 以及 `app_config.dart` 中的 `GOOGLE_MAPS_API_KEY` 均為佔位符，僅供開發測試使用。正式部署時應透過環境變數或安全金鑰管理服務注入。
+- **API 金鑰與密鑰禁止寫死於正式環境**：`config.h` 中的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_CHANNEL_ACCESS_TOKEN` 以及 `app_config.dart` 中的 `GOOGLE_MAPS_API_KEY` 均為佔位符，僅供開發測試使用。正式部署時應透過環境變數或安全金鑰管理服務注入。
 - **Firebase Database Secret 已過時**：建議改用 Firebase Admin SDK 搭配服務帳戶金鑰進行伺服器端驗證。
-- **HTTPS 傳輸**：ESP32 與 Firebase、LINE Notify 的通訊均應使用 HTTPS，確認憑證驗證已啟用。
+- **HTTPS 傳輸**：ESP32 與 Firebase、LINE Messaging API 的通訊均應使用 HTTPS，確認憑證驗證已啟用。
+- **照護者綁定**：目前 App 以匿名登入並自行在 `caregivers/{uid}` 綁定長者 ID，僅適用於展示；正式上線應改由管理端或 Custom Claims 指派。
 
 ### 2.2 Firebase 專案
 
@@ -90,11 +112,11 @@ output/
 - **必須綁定帳單帳戶**，否則 API 金鑰無法正常運作。
 - 建議設定 API 金鑰的應用程式限制（限定套件名稱 / Bundle ID）以防濫用。
 
-### 2.4 LINE Notify
+### 2.4 LINE 通知
 
-- LINE Notify Token 需至 [LINE Notify 官方網站](https://notify-bot.line.me/) 申請。
-- 每組 Token 綁定特定群組或個人帳號，請依照護者需求產生對應 Token。
-- Token 有效期間為永久，但可隨時於 LINE Notify 管理頁面撤銷。
+- LINE Notify 已於 2025 年 3 月 31 日終止服務，本專案改用 **LINE Messaging API**（官方帳號 push message）。
+- 需在 [LINE Developers](https://developers.line.biz/) 建立 Messaging API Channel，取得 Channel access token，並讓家屬加官方帳號為好友以取得其 User ID（或將官方帳號加入群組取得 Group ID）。
+- Messaging API 免費方案每月有訊息則數上限，超過需升級方案。
 
 ### 2.5 ESP32 硬體接線
 
@@ -160,16 +182,16 @@ output/
 
 | 項目 | 版本需求 |
 |------|---------|
-| Python | 3.9 以上 |
-| TensorFlow | >= 2.12.0 |
-| NumPy | >= 1.23.0 |
-| scikit-learn | >= 1.2.0 |
+| Python | 3.9 ~ 3.12（TensorFlow 官方支援範圍） |
+| TensorFlow | >= 2.15, < 2.20 |
+| NumPy | >= 1.23, < 2.2 |
+| scikit-learn | >= 1.2, < 1.7 |
 
 ### 3.5 Node.js 與 Firebase CLI
 
 | 項目 | 版本需求 |
 |------|---------|
-| Node.js | 18.x 以上（Cloud Functions 執行環境需求） |
+| Node.js | 20.x（Cloud Functions 執行環境） |
 | npm | 9.x 以上 |
 | Firebase CLI | 最新版 |
 ## 4. 依賴安裝
@@ -206,18 +228,15 @@ flutter pub get
 | 套件名稱 | 版本 | 用途 |
 |----------|------|------|
 | firebase_core | ^2.24.0 | Firebase 核心初始化 |
-| firebase_auth | ^4.16.0 | Firebase 身份驗證 |
+| firebase_auth | ^4.16.0 | 匿名登入（照護者身分） |
 | cloud_firestore | ^4.14.0 | Cloud Firestore 資料庫操作 |
 | firebase_messaging | ^14.7.0 | FCM 推播通知 |
 | google_maps_flutter | ^2.5.3 | Google Maps 地圖元件 |
-| geolocator | ^10.1.0 | 裝置定位服務 |
-| geocoding | ^2.1.1 | 地理編碼（座標轉地址） |
+| geolocator | ^13.0.1 | 照護者手機定位（設定圍欄中心用） |
 | flutter_local_notifications | ^16.3.0 | 本地端通知 |
-| provider | ^6.1.1 | 狀態管理 |
-| fl_chart | ^0.66.0 | 健康數據圖表繪製 |
-| intl | ^0.19.0 | 國際化與日期格式化 |
-| uuid | ^4.2.1 | UUID 生成 |
-| shared_preferences | ^2.2.2 | 本地鍵值儲存 |
+| fl_chart | ^0.66.0 | 健康資料圖表繪製 |
+| intl | ^0.19.0 | 日期格式化 |
+| uuid | ^4.2.1 | UUID 產生 |
 | cupertino_icons | ^1.0.6 | iOS 風格圖示 |
 
 ### 4.3 Python 套件（AI 模型訓練）
@@ -230,9 +249,9 @@ pip install -r requirements.txt
 `requirements.txt` 內容：
 
 ```
-tensorflow>=2.12.0
-numpy>=1.23.0
-scikit-learn>=1.2.0
+tensorflow>=2.15,<2.20
+numpy>=1.23,<2.2
+scikit-learn>=1.2,<1.7
 ```
 
 建議使用虛擬環境：
@@ -277,15 +296,15 @@ firebase --version
 1. 前往 [Firebase Console](https://console.firebase.google.com/)，點選「新增專案」
 2. 輸入專案名稱，依提示完成建立
 3. 啟用以下服務：
-   - **Authentication**：啟用「電子郵件/密碼」登入方式
+   - **Authentication**：啟用「匿名」登入方式（照護者 App 使用）
    - **Realtime Database**：建立資料庫，選擇區域（建議 `asia-southeast1`）
    - **Cloud Firestore**：建立資料庫，選擇與 Realtime Database 同區域
    - **Cloud Messaging**：預設啟用，無需額外設定
 4. 在專案設定中取得以下資訊：
    - Firebase Host（格式：`your-project-id.firebaseio.com`）
    - Database Secret（位於專案設定 > 服務帳戶 > 資料庫密碼）
-5. 下載 `google-services.json`（Android）放入 `flutter_app/android/app/`
-6. 下載 `GoogleService-Info.plist`（iOS）放入 `flutter_app/ios/Runner/`
+5. Flutter App 的 Firebase 設定檔請依 [`flutter_app/SETUP.md`](flutter_app/SETUP.md) 以 `flutterfire configure` 產生（會建立 `firebase_options.dart` 與 `google-services.json`）。
+6. 將 `firebase/.firebaserc` 中的 `your-project-id` 改成自己的 Firebase 專案 ID。
 
 ### 5.2 config.h 設定（ESP32）
 
@@ -300,8 +319,9 @@ firebase --version
 #define FIREBASE_HOST "your-project-id.firebaseio.com"
 #define FIREBASE_AUTH "你的Firebase資料庫密碼"
 
-// LINE Notify 設定
-#define LINE_NOTIFY_TOKEN "你的LINE_Notify_Token"
+// LINE Messaging API 設定
+#define LINE_CHANNEL_ACCESS_TOKEN "你的Channel_access_token"
+#define LINE_TARGET_ID "接收通知的User_ID或Group_ID"
 
 // 電子圍欄中心座標（依長者住所設定）
 #define GEOFENCE_CENTER_LAT 25.0330    // 緯度
@@ -336,14 +356,13 @@ static const String GOOGLE_MAPS_API_KEY = '你的Google_Maps_API_Key';
        android:value="你的Google_Maps_API_Key"/>
    ```
 
-### 5.5 LINE Notify Token 設定
+### 5.5 LINE Messaging API 設定
 
-1. 前往 [LINE Notify](https://notify-bot.line.me/)
-2. 以 LINE 帳號登入
-3. 點選「個人頁面 > 發行權杖」
-4. 輸入權杖名稱，選擇要接收通知的聊天室（個人或群組）
-5. 點選「發行」，複製產生的 Token
-6. 將 Token 填入 `config.h` 的 `LINE_NOTIFY_TOKEN`
+1. 前往 [LINE Developers](https://developers.line.biz/)，以 LINE 帳號登入並建立 Provider
+2. 建立 **Messaging API** Channel（會同時建立一個 LINE 官方帳號）
+3. 在 Channel 的「Messaging API」分頁發行 **Channel access token（long-lived）**，填入 `config.h` 的 `LINE_CHANNEL_ACCESS_TOKEN`
+4. 請家屬以 LINE 加入該官方帳號為好友；接收者的 User ID 可在「Basic settings」查看，或透過 Webhook 取得
+5. 將接收者的 User ID（或群組 ID）填入 `config.h` 的 `LINE_TARGET_ID`
 
 ### 5.6 Firebase 安全規則部署
 
@@ -351,13 +370,13 @@ static const String GOOGLE_MAPS_API_KEY = '你的Google_Maps_API_Key';
 
 ```bash
 cd firebase
-firebase init
+# firebase.json 已設定好規則、索引與 Functions 路徑，不需再執行 firebase init
 
 # 部署 Realtime Database 規則
-firebase deploy --only database:rules
+firebase deploy --only database
 
-# 部署 Firestore 規則
-firebase deploy --only firestore:rules
+# 部署 Firestore 規則與索引
+firebase deploy --only firestore
 
 # 部署 Cloud Functions
 cd cloud_functions
@@ -366,7 +385,7 @@ cd ..
 firebase deploy --only functions
 ```
 
-部署前請確認 `firebase_rules.json` 與 `firestore_rules.txt` 中的規則符合需求。
+部署前請確認 `database.rules.json`、`firestore.rules` 與 `firestore.indexes.json` 符合需求。
 ## 6. 開啟流程
 
 請依照以下順序啟動系統，確保每一步驟成功後再進行下一步。
@@ -377,13 +396,12 @@ firebase deploy --only functions
 # 1.1 登入 Firebase
 firebase login
 
-# 1.2 初始化專案（在 firebase/ 目錄下執行）
+# 1.2 進入 firebase/ 目錄（firebase.json 已設定好，不需 firebase init）
 cd firebase
-firebase init
 
-# 1.3 部署安全規則
-firebase deploy --only database:rules
-firebase deploy --only firestore:rules
+# 1.3 部署安全規則與索引
+firebase deploy --only database
+firebase deploy --only firestore
 
 # 1.4 部署 Cloud Functions
 cd cloud_functions
@@ -395,7 +413,7 @@ firebase deploy --only functions
 部署完成後，至 Firebase Console 確認：
 - Realtime Database 規則已更新
 - Firestore 規則已更新
-- Cloud Functions 已上線（應可看到 `onLocationUpdate`、`onFallDetected`、`onHealthDataUpdate`、`scheduledMedicationReminder`、`manualHealthCheck` 等函式）
+- Cloud Functions 已上線（應可看到 `onHealthDataCreate`、`onLocationWrite`、`onFallEventCreate`、`scheduledReminderCheck`、`manualHealthCheck` 等函式）
 
 ### 步驟 2：AI 模型訓練與匯出
 
@@ -418,14 +436,16 @@ python train_fall_detection.py
 
 | 檔案 | 說明 |
 |------|------|
-| `fall_detection_model/` | Keras SavedModel |
+| `fall_detection_model.keras` | Keras 模型 |
 | `fall_detection.tflite` | TFLite 量化模型 |
 | `fall_detection_model.h` | C 標頭檔（ESP32 用） |
 | `scaler_params.npz` | 資料標準化參數 |
 
 ```bash
-# 2.5 將模型標頭檔複製到 ESP32 專案
-cp fall_detection_model.h ../esp32/smart_care_system/
+# 2.5 訓練腳本會直接輸出 ESP32 標頭檔：
+#     ../esp32/smart_care_system/fall_detection_model.h
+# 若只想重新轉換既有模型，可執行：
+python convert_to_header.py
 ```
 
 ### 步驟 3：ESP32 韌體編譯與上傳
@@ -442,8 +462,7 @@ cp fall_detection_model.h ../esp32/smart_care_system/
 6. 上傳成功後，開啟序列埠監控器（鮑率 115200），確認看到初始化訊息：
    ```
    ========================================
-     智慧長照系統 v1.0
-     Smart Elderly Care System
+     智慧長照系統 v1.1
    ========================================
    ```
 
@@ -456,13 +475,17 @@ cd flutter_app
 # 4.2 安裝依賴
 flutter pub get
 
-# 4.3 確認環境
+# 4.3 首次建置請先依 SETUP.md 產生 android/、ios/ 與 firebase_options.dart
+flutter create . --project-name smart_elderly_care
+flutterfire configure
+
+# 4.4 確認環境
 flutter doctor
 
-# 4.4 建置 Android APK
+# 4.5 建置 Android APK
 flutter build apk --release
 
-# 4.5 或直接執行於連接的裝置
+# 4.6 或直接執行於連接的裝置
 flutter run
 ```
 
@@ -482,15 +505,14 @@ flutter run
 
 ```
 ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM 推播 --> Flutter APP
-                                                          |
-                                                          v
-                                                    LINE Notify
+        |
+        +--> LINE Messaging API（跌倒、健康異常即時通知）
 ```
 
 1. 模擬跌倒動作，確認 LINE 收到跌倒警報通知
 2. 確認 APP 的警報歷史頁面出現新紀錄
 3. 將裝置帶離圍欄範圍，確認收到越界警報
-4. 在 Firebase Console 確認 `alerts` 節點有對應紀錄
+4. 在 Firebase Console 確認 Firestore 的 `alerts` 集合有對應紀錄
 ## 7. 關閉流程
 
 ### 7.1 ESP32 裝置關機
@@ -633,17 +655,17 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 |---------|---------|
 | Database Secret 錯誤 | 至 Firebase Console > 專案設定 > 服務帳戶 > 資料庫密碼，重新複製 |
 | Firebase Host 格式錯誤 | 格式應為 `your-project-id.firebaseio.com`，不含 `https://` |
-| 安全規則阻擋 | 暫時將規則設為 `.read: true, .write: true` 進行測試（測試後務必改回） |
+| 安全規則阻擋 | ESP32 使用 Database Secret 連線會略過規則；若仍被拒，請確認 `FIREBASE_AUTH` 是否為正確的資料庫密碼（不要為了測試而開放規則） |
 | 專案未建立 Realtime Database | 至 Firebase Console 確認已建立 Realtime Database |
 
-### 9.4 LINE Notify 發送失敗
+### 9.4 LINE 通知發送失敗
 
 | 可能原因 | 解決方式 |
 |---------|---------|
-| Token 無效或已撤銷 | 至 LINE Notify 管理頁面確認 Token 狀態，必要時重新發行 |
-| 網路連線問題 | 確認 ESP32 可存取 `notify-api.line.me`（port 443） |
-| SSL 憑證問題 | 確認 ESP32 的時間已透過 NTP 同步（憑證驗證需要正確時間） |
-| 發送頻率過高 | LINE Notify 有速率限制（每小時 1000 則），避免短時間內大量發送 |
+| Channel access token 無效（HTTP 401） | 至 LINE Developers Console 重新發行 long-lived token，更新 `LINE_CHANNEL_ACCESS_TOKEN` |
+| 接收者 ID 錯誤或未加好友（HTTP 400） | 確認 `LINE_TARGET_ID` 正確，且家屬已將官方帳號加為好友 |
+| 網路連線問題 | 確認 ESP32 可存取 `api.line.me`（port 443） |
+| 免費訊息額度用完（HTTP 429） | Messaging API 免費方案每月有則數上限，請至 LINE Official Account Manager 查看用量 |
 
 ### 9.5 Flutter 建置錯誤
 
@@ -714,10 +736,9 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 
 ### 授權條款
 
-本專案授權方式：待定（請依團隊或組織需求選擇適合的開源授權條款，如 MIT、Apache 2.0 等）。
+本專案為 2026 智慧醫護創新科技全國應用大賽參賽作品，著作權歸開發團隊所有（All rights reserved）。歡迎閱讀與學習參考；如需轉載或使用於其他用途，請先透過 Issue 與我們聯繫。
 
 ### 聯絡方式
 
-- 專案維護者：待補充
-- 電子郵件：待補充
-- 問題回報：請透過 Git 儲存庫的 Issue 功能提交
+- 專案維護者：[@lin20060331-png](https://github.com/lin20060331-png)
+- 問題回報：請透過本儲存庫的 [Issues](https://github.com/lin20060331-png/smart-elderly-care-system/issues) 提交

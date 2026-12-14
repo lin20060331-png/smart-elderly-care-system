@@ -1,5 +1,7 @@
-/// 主仪表盘 - 健康数据概览、快捷入口、实时状态
+/// 首頁儀表板 - 長者健康資料概覽、快捷入口、即時狀態
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -18,33 +20,45 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final FirebaseService _firebaseService = FirebaseService();
 
-  // 演示用的用户 ID，实际应从认证服务获取
-  static const String _demoUserId = 'demo_user_001';
-
   HealthData? _latestHealth;
   int _unreadAlerts = 0;
+
+  StreamSubscription<HealthData?>? _healthSub;
+  StreamSubscription<int>? _alertCountSub;
+  late Stream<List<Reminder>> _remindersStream;
 
   @override
   void initState() {
     super.initState();
+    _remindersStream = _firebaseService.streamReminders(AppConfig.ELDER_ID);
     _listenToData();
   }
 
-  /// 监听实时数据流
+  /// 監聽即時資料流（重新呼叫時會先取消舊的訂閱）
   void _listenToData() {
-    // 监听最新健康数据
-    _firebaseService.streamLatestHealthData(_demoUserId).listen((data) {
-      if (mounted) {
-        setState(() => _latestHealth = data);
-      }
-    });
+    _healthSub?.cancel();
+    _alertCountSub?.cancel();
 
-    // 监听未读警报数
-    _firebaseService.streamUnreadAlertCount(_demoUserId).listen((count) {
-      if (mounted) {
-        setState(() => _unreadAlerts = count);
-      }
-    });
+    // 監聽長者最新健康資料
+    _healthSub = _firebaseService
+        .streamLatestHealthData(AppConfig.ELDER_ID)
+        .listen((data) {
+      if (mounted) setState(() => _latestHealth = data);
+    }, onError: (e) => debugPrint('健康資料監聽失敗: $e'));
+
+    // 監聽未讀警報數
+    _alertCountSub = _firebaseService
+        .streamUnreadAlertCount(AppConfig.ELDER_ID)
+        .listen((count) {
+      if (mounted) setState(() => _unreadAlerts = count);
+    }, onError: (e) => debugPrint('未讀警報監聽失敗: $e'));
+  }
+
+  @override
+  void dispose() {
+    _healthSub?.cancel();
+    _alertCountSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -58,7 +72,7 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text(AppConfig.APP_NAME),
         centerTitle: false,
         actions: [
-          // 警报入口带未读角标
+          // 警報入口（含未讀數標記）
           Stack(
             children: [
               IconButton(
@@ -95,7 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          // 下拉刷新，重新加载数据
+          // 下拉重新整理：重新建立監聽
           _listenToData();
         },
         child: SingleChildScrollView(
@@ -104,7 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 问候语
+              // 問候語
               Text(
                 greeting,
                 style: theme.textTheme.headlineSmall?.copyWith(
@@ -112,20 +126,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               Text(
-                DateFormat('yyyy年MM月dd日 EEEE', 'zh_CN').format(now),
+                DateFormat('yyyy年MM月dd日 EEEE', 'zh_TW').format(now),
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: Colors.grey[600],
                 ),
               ),
               const SizedBox(height: 24),
 
-              // 紧急求助按钮
+              // 手動建立緊急求助紀錄
               _buildSosButton(context),
               const SizedBox(height: 24),
 
-              // 健康数据概览
+              // 健康資料概覽
               Text(
-                '健康概览',
+                '長者健康概況',
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -145,7 +159,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildQuickActions(context),
               const SizedBox(height: 24),
 
-              // 最近提醒
+              // 今日提醒
               Text(
                 '今日提醒',
                 style: theme.textTheme.titleMedium?.copyWith(
@@ -161,16 +175,16 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 根据时间段返回问候语
+  /// 依時段回傳問候語
   String _getGreeting(DateTime now) {
     final hour = now.hour;
-    if (hour < 6) return '夜深了，注意休息';
-    if (hour < 12) return '早上好';
-    if (hour < 18) return '下午好';
-    return '晚上好';
+    if (hour < 6) return '夜深了，請注意休息';
+    if (hour < 12) return '早安';
+    if (hour < 18) return '午安';
+    return '晚安';
   }
 
-  /// 紧急 SOS 按钮
+  /// 緊急求助按鈕
   Widget _buildSosButton(BuildContext context) {
     return SizedBox(
       width: double.infinity,
@@ -187,14 +201,14 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         icon: const Icon(Icons.sos, size: 28),
         label: const Text(
-          '紧急求助',
+          '緊急求助',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
       ),
     );
   }
 
-  /// 触发 SOS 紧急求助
+  /// 確認是否建立緊急求助紀錄
   void _triggerSos(BuildContext context) {
     showDialog(
       context: context,
@@ -203,10 +217,10 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Icon(Icons.sos, color: Colors.red),
             SizedBox(width: 8),
-            Text('紧急求助确认'),
+            Text('緊急求助確認'),
           ],
         ),
-        content: const Text('确认发送紧急求助信号？\n系统将立即通知所有紧急联系人并记录当前位置。'),
+        content: const Text('確定要建立緊急求助紀錄嗎？\n系統將記錄此事件並通知其他照護者。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -218,36 +232,43 @@ class _HomeScreenState extends State<HomeScreen> {
               _sendSosAlert();
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('确认发送', style: TextStyle(color: Colors.white)),
+            child: const Text('確定送出', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
     );
   }
 
-  /// 发送 SOS 警报
-  void _sendSosAlert() {
+  /// 寫入 SOS 警報
+  Future<void> _sendSosAlert() async {
     final alert = AlertRecord(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      userId: _demoUserId,
+      userId: AppConfig.ELDER_ID,
       type: AlertType.sos,
       severity: AlertSeverity.critical,
-      title: '紧急求助',
-      message: '用户主动触发紧急求助，请立即响应！',
+      title: '緊急求助',
+      message: '照護者手動建立緊急求助紀錄，請立即處理！',
     );
-    _firebaseService.createAlert(alert);
+
+    String result;
+    Color color;
+    try {
+      await _firebaseService.createAlert(alert);
+      result = '緊急求助紀錄已送出';
+      color = Colors.red;
+    } catch (e) {
+      result = '送出失敗：$e';
+      color = Colors.grey;
+    }
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('紧急求助信号已发送'),
-          backgroundColor: Colors.red,
-        ),
+        SnackBar(content: Text(result), backgroundColor: color),
       );
     }
   }
 
-  /// 健康数据网格
+  /// 健康資料方格
   Widget _buildHealthGrid() {
     final health = _latestHealth;
     return GridView.count(
@@ -268,8 +289,8 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: () => Navigator.pushNamed(context, '/health'),
         ),
         HealthCard(
-          title: '血氧饱和度',
-          value: health?.spO2.toStringAsFixed(1) ?? '--',
+          title: '血氧飽和度',
+          value: health?.spO2.toStringAsFixed(0) ?? '--',
           unit: '%',
           icon: Icons.air,
           color: Colors.blue,
@@ -277,7 +298,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: () => Navigator.pushNamed(context, '/health'),
         ),
         HealthCard(
-          title: '今日步数',
+          title: '步數',
           value: health?.steps.toString() ?? '--',
           unit: '步',
           icon: Icons.directions_walk,
@@ -285,10 +306,14 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: () => Navigator.pushNamed(context, '/health'),
         ),
         HealthCard(
-          title: '睡眠时长',
-          value: health?.sleepHours.toStringAsFixed(1) ?? '--',
-          unit: '小时',
-          icon: Icons.bedtime,
+          title: '最後更新',
+          value: health != null
+              ? DateFormat('HH:mm').format(health.recordedAt)
+              : '--',
+          unit: health != null
+              ? DateFormat('MM/dd').format(health.recordedAt)
+              : '',
+          icon: Icons.update,
           color: Colors.indigo,
           onTap: () => Navigator.pushNamed(context, '/health'),
         ),
@@ -296,13 +321,13 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 快捷功能按钮网格
+  /// 快捷功能按鈕
   Widget _buildQuickActions(BuildContext context) {
     final actions = [
-      _QuickAction('实时定位', Icons.location_on, Colors.green, '/map'),
-      _QuickAction('安全围栏', Icons.fence, Colors.orange, '/geofence'),
-      _QuickAction('用药提醒', Icons.medication, Colors.purple, '/reminders'),
-      _QuickAction('警报历史', Icons.history, Colors.red, '/alerts'),
+      _QuickAction('即時定位', Icons.location_on, Colors.green, '/map'),
+      _QuickAction('安全圍欄', Icons.fence, Colors.orange, '/geofence'),
+      _QuickAction('用藥提醒', Icons.medication, Colors.purple, '/reminders'),
+      _QuickAction('警報紀錄', Icons.history, Colors.red, '/alerts'),
     ];
 
     return GridView.builder(
@@ -341,35 +366,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 今日提醒列表
+  /// 今日提醒清單
   Widget _buildTodayReminders() {
     return StreamBuilder<List<Reminder>>(
-      stream: _firebaseService.streamReminders(_demoUserId),
+      stream: _remindersStream,
       builder: (context, snapshot) {
-        if (!snapshot.hasData || snapshot.data!.isEmpty) {
-          return Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(
-                child: Text(
-                  '今日暂无提醒',
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-            ),
-          );
-        }
-
-        // 筛选今日提醒
         final today = DateTime.now();
-        final todayReminders = snapshot.data!.where((r) {
-          return r.scheduledTime.year == today.year &&
-              r.scheduledTime.month == today.month &&
-              r.scheduledTime.day == today.day;
-        }).toList();
+        final todayReminders = (snapshot.data ?? const <Reminder>[])
+            .where((r) =>
+                r.scheduledTime.year == today.year &&
+                r.scheduledTime.month == today.month &&
+                r.scheduledTime.day == today.day)
+            .toList();
 
         if (todayReminders.isEmpty) {
           return Card(
@@ -379,7 +387,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: const Padding(
               padding: EdgeInsets.all(24),
               child: Center(
-                child: Text('今日暂无提醒', style: TextStyle(color: Colors.grey)),
+                child: Text('今日沒有提醒', style: TextStyle(color: Colors.grey)),
               ),
             ),
           );
@@ -426,7 +434,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// 快捷功能数据类
+/// 快捷功能資料類別
 class _QuickAction {
   final String label;
   final IconData icon;

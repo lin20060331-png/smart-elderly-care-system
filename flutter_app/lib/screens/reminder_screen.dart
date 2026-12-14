@@ -1,12 +1,12 @@
-/// 用药与日程提醒管理页面
+/// 用藥與行程提醒管理頁面
 library;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import '../config/app_config.dart';
 import '../models/user_data.dart';
 import '../services/firebase_service.dart';
-import '../services/notification_service.dart';
 
 class ReminderScreen extends StatefulWidget {
   const ReminderScreen({super.key});
@@ -17,14 +17,12 @@ class ReminderScreen extends StatefulWidget {
 
 class _ReminderScreenState extends State<ReminderScreen> {
   final FirebaseService _firebaseService = FirebaseService();
-  final NotificationService _notificationService = NotificationService();
-  static const String _demoUserId = 'demo_user_001';
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('用药与日程提醒'),
+        title: const Text('用藥與行程提醒'),
         actions: [
           IconButton(
             onPressed: () => _showAddReminderDialog(context),
@@ -34,14 +32,14 @@ class _ReminderScreenState extends State<ReminderScreen> {
         ],
       ),
       body: StreamBuilder<List<Reminder>>(
-        stream: _firebaseService.streamReminders(_demoUserId),
+        stream: _firebaseService.streamReminders(AppConfig.ELDER_ID),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
 
           if (snapshot.hasError) {
-            return Center(child: Text('加载失败: ${snapshot.error}'));
+            return Center(child: Text('載入失敗: ${snapshot.error}'));
           }
 
           final reminders = snapshot.data ?? [];
@@ -50,7 +48,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
             return _buildEmptyState();
           }
 
-          // 按日期分组：今日、明日、以后
+          // 依日期分組：今日、之後、已完成
           final now = DateTime.now();
           final todayReminders = <Reminder>[];
           final upcomingReminders = <Reminder>[];
@@ -77,9 +75,9 @@ class _ReminderScreenState extends State<ReminderScreen> {
                 ...todayReminders.map((r) => _buildReminderTile(r)),
                 const SizedBox(height: 16),
               ],
-              // 即将到来
+              // 即將到來
               if (upcomingReminders.isNotEmpty) ...[
-                _buildSectionHeader('即将到来', Icons.upcoming, Colors.orange),
+                _buildSectionHeader('即將到來', Icons.upcoming, Colors.orange),
                 ...upcomingReminders.map((r) => _buildReminderTile(r)),
                 const SizedBox(height: 16),
               ],
@@ -108,12 +106,12 @@ class _ReminderScreenState extends State<ReminderScreen> {
           Icon(Icons.notification_add, size: 80, color: Colors.grey[300]),
           const SizedBox(height: 16),
           Text(
-            '暂无提醒',
+            '目前沒有提醒',
             style: TextStyle(fontSize: 18, color: Colors.grey[500]),
           ),
           const SizedBox(height: 8),
           Text(
-            '点击右下角按钮添加用药或日程提醒',
+            '擊擊右下角按鈕新增用藥或行程提醒',
             style: TextStyle(color: Colors.grey[400]),
           ),
         ],
@@ -141,7 +139,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
     );
   }
 
-  /// 构建单条提醒卡片
+  /// 建立單則提醒卡片
   Widget _buildReminderTile(Reminder reminder) {
     final timeFormat = DateFormat('HH:mm');
     final dateFormat = DateFormat('MM/dd');
@@ -182,13 +180,13 @@ class _ReminderScreenState extends State<ReminderScreen> {
           ),
           child: const Icon(Icons.delete, color: Colors.white),
         ),
-        // 滑动删除确认
+        // 滑動刪除前先確認
         confirmDismiss: (direction) async {
           return await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('确认删除'),
-              content: Text('确定删除提醒「${reminder.title}」？'),
+              title: const Text('確認刪除'),
+              content: Text('確定刪除提醒「${reminder.title}」？'),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, false),
@@ -196,7 +194,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
                 ),
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('删除', style: TextStyle(color: Colors.red)),
+                  child: const Text('刪除', style: TextStyle(color: Colors.red)),
                 ),
               ],
             ),
@@ -246,7 +244,12 @@ class _ReminderScreenState extends State<ReminderScreen> {
                     Icon(Icons.repeat, size: 14, color: Colors.grey[400]),
                     const SizedBox(width: 2),
                     Text(
-                      reminder.recurringPattern ?? '重复',
+                      const {
+                            'daily': '每日',
+                            'weekly': '每週',
+                            'monthly': '每月',
+                          }[reminder.recurringPattern] ??
+                          '重複',
                       style: TextStyle(color: Colors.grey[500], fontSize: 12),
                     ),
                   ],
@@ -268,7 +271,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
     );
   }
 
-  /// 新增提醒对话框
+  /// 新增提醒表單
   void _showAddReminderDialog(BuildContext context) {
     final titleController = TextEditingController();
     final descController = TextEditingController();
@@ -305,22 +308,22 @@ class _ReminderScreenState extends State<ReminderScreen> {
                           TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 16),
-                    // 提醒类型选择
+                    // 提醒類型選擇
                     SegmentedButton<ReminderType>(
                       segments: const [
                         ButtonSegment(
                           value: ReminderType.medication,
-                          label: Text('用药'),
+                          label: Text('用藥'),
                           icon: Icon(Icons.medication),
                         ),
                         ButtonSegment(
                           value: ReminderType.schedule,
-                          label: Text('日程'),
+                          label: Text('行程'),
                           icon: Icon(Icons.event),
                         ),
                         ButtonSegment(
                           value: ReminderType.checkup,
-                          label: Text('体检'),
+                          label: Text('健檢'),
                           icon: Icon(Icons.local_hospital),
                         ),
                       ],
@@ -330,30 +333,30 @@ class _ReminderScreenState extends State<ReminderScreen> {
                       },
                     ),
                     const SizedBox(height: 16),
-                    // 标题输入
+                    // 標題輸入
                     TextField(
                       controller: titleController,
                       decoration: const InputDecoration(
-                        labelText: '提醒标题',
-                        hintText: '例如：服用降压药',
+                        labelText: '提醒標題',
+                        hintText: '例如：服用降壓藥',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.title),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    // 描述输入
+                    // 描述輸入
                     TextField(
                       controller: descController,
                       decoration: const InputDecoration(
-                        labelText: '备注说明',
-                        hintText: '例如：饭后半小时服用',
+                        labelText: '備註說明',
+                        hintText: '例如：飯後半小時服用',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.description),
                       ),
                       maxLines: 2,
                     ),
                     const SizedBox(height: 12),
-                    // 日期选择
+                    // 日期選擇
                     ListTile(
                       leading: const Icon(Icons.calendar_today),
                       title: Text(
@@ -379,7 +382,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
                         }
                       },
                     ),
-                    // 时间选择
+                    // 時間選擇
                     ListTile(
                       leading: const Icon(Icons.access_time),
                       title: Text(selectedTime.format(context)),
@@ -403,9 +406,9 @@ class _ReminderScreenState extends State<ReminderScreen> {
                         }
                       },
                     ),
-                    // 重复设置
+                    // 重複設定
                     SwitchListTile(
-                      title: const Text('重复提醒'),
+                      title: const Text('重複提醒'),
                       value: isRecurring,
                       onChanged: (val) {
                         setModalState(() => isRecurring = val);
@@ -419,7 +422,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
                             ButtonSegment(
                                 value: 'daily', label: Text('每日')),
                             ButtonSegment(
-                                value: 'weekly', label: Text('每周')),
+                                value: 'weekly', label: Text('每週')),
                             ButtonSegment(
                                 value: 'monthly', label: Text('每月')),
                           ],
@@ -431,7 +434,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
                         ),
                       ),
                     const SizedBox(height: 20),
-                    // 保存按钮
+                    // 儲存按鈕
                     SizedBox(
                       width: double.infinity,
                       height: 48,
@@ -446,7 +449,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
                           recurringPattern:
                               isRecurring ? recurringPattern : null,
                         ),
-                        child: const Text('保存提醒'),
+                        child: const Text('儲存提醒'),
                       ),
                     ),
                   ],
@@ -459,8 +462,8 @@ class _ReminderScreenState extends State<ReminderScreen> {
     );
   }
 
-  /// 保存提醒到 Firebase
-  void _saveReminder({
+  /// 儲存提醒到 Firestore
+  Future<void> _saveReminder({
     required BuildContext context,
     required String title,
     required String description,
@@ -468,17 +471,17 @@ class _ReminderScreenState extends State<ReminderScreen> {
     required DateTime scheduledTime,
     required bool isRecurring,
     String? recurringPattern,
-  }) {
+  }) async {
     if (title.trim().isEmpty) {
       ScaffoldMessenger.of(this.context).showSnackBar(
-        const SnackBar(content: Text('请输入提醒标题')),
+        const SnackBar(content: Text('請輸入提醒標題')),
       );
       return;
     }
 
     final reminder = Reminder(
       id: const Uuid().v4(),
-      userId: _demoUserId,
+      userId: AppConfig.ELDER_ID,
       title: title.trim(),
       description: description.trim(),
       type: type,
@@ -487,19 +490,18 @@ class _ReminderScreenState extends State<ReminderScreen> {
       recurringPattern: recurringPattern,
     );
 
-    _firebaseService.saveReminder(reminder);
-
-    // 设置本地通知
-    _notificationService.showReminderNotification(
-      id: reminder.id.hashCode,
-      title: '用药提醒: ${reminder.title}',
-      body: reminder.description,
-    );
-
+    // 只寫入 Firestore；依排定時間發出本機通知（zonedSchedule）尚未實作，
+    // 因此不在建立當下顯示通知，以免時間擊錯誤。
+    final messenger = ScaffoldMessenger.of(this.context);
     Navigator.pop(context);
 
-    ScaffoldMessenger.of(this.context).showSnackBar(
-      const SnackBar(content: Text('提醒已创建')),
-    );
+    try {
+      await _firebaseService.saveReminder(reminder);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('提醒已建立')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('儲存提醒失敗：$e')));
+    }
   }
 }
