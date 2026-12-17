@@ -275,7 +275,7 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
                            bool fallDetected, uint64_t timestampMs) {
   const String base = FIREBASE_PATH;
 
-  StaticJsonDocument<384> latest;
+  JsonDocument latest;
   addTimestamp(latest, timestampMs);
   latest["heartRate"]    = health.heartRate;  // 沒有量測時為 0
   latest["spO2"]         = health.spO2;
@@ -289,7 +289,7 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
   if (result != NET_OK && result != NET_DISABLED) return result;
 
   if (health.isValid) {
-    StaticJsonDocument<192> doc;
+    JsonDocument doc;
     addTimestamp(doc, timestampMs);
     doc["heartRate"] = health.heartRate;
     doc["spO2"]      = health.spO2;
@@ -298,7 +298,7 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
   }
 
   if (gps.isValid) {
-    StaticJsonDocument<256> doc;
+    JsonDocument doc;
     addTimestamp(doc, timestampMs);
     doc["latitude"]   = gps.latitude;
     doc["longitude"]  = gps.longitude;
@@ -310,7 +310,7 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
 }
 
 NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, uint64_t timestampMs) {
-  StaticJsonDocument<256> doc;
+  JsonDocument doc;
   addTimestamp(doc, timestampMs);
   doc["latitude"]   = gps.latitude;
   doc["longitude"]  = gps.longitude;
@@ -320,7 +320,7 @@ NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, uint64_t t
 }
 
 NetResult firebaseSendSosEvent(const GpsData &gps, uint64_t timestampMs) {
-  StaticJsonDocument<256> doc;
+  JsonDocument doc;
   addTimestamp(doc, timestampMs);
   doc["latitude"]  = gps.latitude;
   doc["longitude"] = gps.longitude;
@@ -330,7 +330,7 @@ NetResult firebaseSendSosEvent(const GpsData &gps, uint64_t timestampMs) {
 
 #if USE_FIREBASE
 static NetResult firebaseRegisterDevice() {
-  StaticJsonDocument<192> doc;
+  JsonDocument doc;
   doc["pairingCode"] = PAIRING_CODE;
   doc["firmware"]    = FIRMWARE_VERSION;
   NetResult result = firebaseWrite("PUT", String(FIREBASE_PATH) + "/device", doc);
@@ -355,7 +355,7 @@ int firebaseFetchGeofences(GeofenceZone *zones, int maxZones) {
   if (response == "null") return 0;  // 節點不存在 = App 沒有啟用中的圍欄
 
   // 格式：{ "<圍欄ID>": { "lat": 25.03, "lng": 121.56, "radius": 500 }, ... }
-  StaticJsonDocument<1024> doc;
+  JsonDocument doc;
   DeserializationError err = deserializeJson(doc, response);
   if (err) {
     Serial.printf("[Firebase] 圍欄資料解析失敗：%s\n", err.c_str());
@@ -401,9 +401,9 @@ static NetResult linePush(const String &text) {
 #if USE_LINE
   if (!wifiIsConnected()) return NET_NO_WIFI;
 
-  StaticJsonDocument<2048> doc;
+  JsonDocument doc;
   doc["to"] = LINE_TARGET_ID;
-  JsonObject msg = doc.createNestedArray("messages").createNestedObject();
+  JsonObject msg = doc["messages"].to<JsonArray>().add<JsonObject>();
   msg["type"] = "text";
   msg["text"] = text;
   String body;

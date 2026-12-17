@@ -214,7 +214,7 @@ smart-elderly-care-system/
 
 | 函式庫名稱 | 用途 | 什麼時候需要 |
 |-----------|------|------|
-| ArduinoJson | JSON 資料序列化與解析 | 一定要 |
+| ArduinoJson（7.x） | JSON 資料序列化與解析 | 一定要 |
 | TinyGPS++ | GPS NMEA 資料解析 | `ENABLE_GPS = 1` |
 | SparkFun MAX3010x Pulse and Proximity Sensor Library | MAX30102 心率血氧感測器驅動 | `ENABLE_HEALTH = 1` |
 | TensorFlowLite_ESP32 | TFLite Micro 推論引擎（ESP32 專用） | `ENABLE_AI = 1` |
@@ -495,7 +495,7 @@ python convert_to_header.py
    - 開發板：`ESP32 Dev Module`
    - Upload Speed：`921600`
    - Flash Size：`4MB (32Mb)`
-   - Partition Scheme：`Huge APP (3MB No OTA/1MB SPIFFS)`（放進 AI 模型後程式較大，選這個比較保險）
+   - Partition Scheme：`Huge APP (3MB No OTA/1MB SPIFFS)`（實測：預設設定約 316 KB、開 AI 約 650 KB、所有功能全開約 1.29 MB，已接近預設分割區的 1.25 MB 上限）
    - Port：選擇 ESP32 連接的序列埠
 5. 點選 **上傳** 按鈕
 6. 上傳成功後，開啟序列埠監控器（鮑率 115200），應該會看到 `智慧長照系統 v2.0  使用者 U001`，最後出現 `[系統] 初始化完成`，之後每秒印一行 `[感測] 加速度 …`
