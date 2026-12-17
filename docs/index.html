@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智慧長者照護系統 模擬展示</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#F7F5EF,#0E1A2B);--card:light-dark(#FDFCF8,#16263D);--ink:light-dark(#13233A,#EEF2F6);--soft:light-dark(#4A5568,#B5C3D3);
+--line:light-dark(#DCD8CC,#2A4060);--navy:#13233A;--acc:#E8792B;--acc-ink:light-dark(#B4561A,#F39A56);--ok:light-dark(#1F7A5A,#5CC39A);--bad:light-dark(#B42318,#FF8A7A);
+--line-green:#06C755}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Noto Sans TC',system-ui,sans-serif;overflow-x:clip}
+.num{font-family:'Space Grotesk','Noto Sans TC',sans-serif}
+header{background:var(--navy);color:#F7F5EF;padding:20px 24px}
+header .in{max-width:1400px;margin:auto;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(24px,3.2vw,40px);line-height:1.1;margin:0;font-weight:900}
+header p{margin:6px 0 0;color:#C9D6E3;font-size:15px}
+main{max-width:1400px;margin:auto;padding:20px 16px 40px;display:grid;gap:16px;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1.1fr)}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.phones{grid-column:1/-1}}
+@media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+h2{font-size:20px;margin:0 0 4px}
+.sub{color:var(--soft);font-size:14px;margin:0 0 14px}
+.btns{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:14px 0}
+button{font:inherit;font-size:15px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;padding:6px 10px}
+button:hover{border-color:var(--acc)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.on{background:var(--acc);border-color:var(--acc);color:#13233A;font-weight:700}
+.reads{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.read{background:var(--bg);border-radius:10px;padding:8px 10px}
+.read b{display:block;font-size:24px;line-height:1.2}
+.read span{font-size:13px;color:var(--soft)}
+canvas{width:100%;height:150px;display:block;background:var(--bg);border-radius:10px;margin-top:10px}
+.legend{font-size:13px;color:var(--soft);margin:6px 0 0}
+.state{margin-top:10px;font-size:14px;padding:8px 10px;border-radius:10px;background:var(--bg)}
+label.tog{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--soft);margin-top:10px}
+label.tog input{width:20px;height:20px}
+.flow{display:grid;gap:8px;margin-bottom:14px}
+.node{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;border:2px solid var(--line);background:var(--bg);transition:border-color .3s,background .3s}
+.node small{color:var(--soft);font-size:13px;text-align:right}
+.node.hit{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 18%,var(--bg))}
+.node.line.hit{border-color:var(--line-green);background:color-mix(in srgb,var(--line-green) 16%,var(--bg))}
+.arrow{text-align:center;color:var(--soft);font-size:13px;line-height:1}
+.log{height:330px;overflow:auto;font-size:13px;border-top:1px solid var(--line);padding-top:8px}
+.log div{padding:4px 0;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:62px 82px minmax(0,1fr);gap:6px}
+.log .t{color:var(--soft)}
+.tag{font-weight:700;font-size:12px;border-radius:6px;padding:1px 6px;justify-self:start;color:#13233A}
+.tag.dev{background:#C9D6E3}.tag.rtdb{background:#FFD8A8}.tag.fn{background:#FBE3D0}.tag.app{background:#BFE3D5}.tag.line{background:#B7F0CE}
+.phones{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;background:none;border:0;padding:0}
+@media(max-width:480px){.phones{grid-template-columns:minmax(0,1fr)}}
+.phone{background:#0B1524;border-radius:28px;padding:10px;position:relative}
+.screen{background:var(--card);border-radius:20px;overflow:hidden;height:560px;display:flex;flex-direction:column;position:relative}
+.bar{padding:10px 12px;font-weight:700;font-size:15px;color:#F7F5EF;background:var(--navy)}
+.bar.lg{background:var(--line-green);color:#08361C}
+.app{padding:10px;overflow:auto;flex:1}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.stat{background:var(--bg);border-radius:10px;padding:6px 8px;font-size:12px;color:var(--soft)}
+.stat b{display:block;font-size:20px;color:var(--ink)}
+.stat.alert b{color:var(--bad)}
+svg.map{width:100%;height:150px;display:block;background:light-dark(#E7EEE6,#1A3326);border-radius:10px;margin:8px 0}
+.alerts{display:grid;gap:6px}
+.al{background:var(--bg);border-radius:10px;padding:6px 8px;font-size:12px;border-left:4px solid var(--acc)}
+.al.critical{border-left-color:var(--bad)}
+.al b{font-size:13px;display:block}
+.empty{color:var(--soft);font-size:13px;text-align:center;padding:10px}
+.push{position:absolute;left:8px;right:8px;top:8px;background:light-dark(#FFFFFF,#24364F);color:var(--ink);border-radius:14px;padding:8px 10px;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.25);transform:translateY(-130%);transition:transform .35s}
+.push.show{transform:none}
+.push b{display:block;font-size:13px}
+.chat{flex:1;overflow:auto;padding:10px;background:light-dark(#8CABD9,#1F3350);display:flex;flex-direction:column;gap:8px}
+.msg{background:light-dark(#FFFFFF,#2C4466);color:var(--ink);border-radius:4px 14px 14px 14px;padding:8px 10px;font-size:12px;white-space:pre-wrap;max-width:92%;word-break:break-word}
+.msg small{display:block;color:var(--soft);font-size:11px;margin-top:4px}
+.note{max-width:1400px;margin:0 auto;padding:0 16px 32px;color:var(--soft);font-size:13px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="in">
+<div><h1>智慧長者照護系統｜模擬展示</h1>
+<p>按下情境按鈕，看裝置判斷、雲端警報、App 推播與 LINE 通知依序發生</p></div>
+<p class="num" style="margin:0">長者 ID：U001</p>
+</div></header>
+
+<main>
+<section>
+<h2>ESP32 穿戴裝置</h2>
+<p class="sub">MPU6050 每秒取樣 50 次；MAX30102 心率血氧；NEO-6M 定位</p>
+<div class="reads">
+<div class="read"><b class="num" id="rAcc">1.00</b><span>加速度 g</span></div>
+<div class="read"><b class="num" id="rHr">--</b><span>心率 bpm</span></div>
+<div class="read"><b class="num" id="rSp">--</b><span>血氧 %</span></div>
+<div class="read"><b class="num" id="rDist">--</b><span>距圍欄中心 m</span></div>
+</div>
+<canvas id="cv" aria-label="合成加速度即時曲線"></canvas>
+<p class="legend">橘線：合成加速度（g）　虛線：跌倒閾值 2.5 g</p>
+<div class="btns" id="btns">
+<button id="bNormal" class="on">正常活動</button>
+<button id="bFall">模擬跌倒</button>
+<button id="bHr">心率過高</button>
+<button id="bSp">血氧過低</button>
+<button id="bOut">走出圍欄</button>
+<button id="bIn">回到圍欄</button>
+</div>
+<div class="state" id="devState">跌倒偵測：待命中（閾值模式）</div>
+<label class="tog"><input type="checkbox" id="fast" checked>示範用：警報節流由 5 分鐘縮短為 15 秒</label>
+</section>
+
+<section>
+<h2>處理流程</h2>
+<p class="sub">每個事件經過的子系統會亮起</p>
+<div class="flow">
+<div class="node" id="nDev"><b>ESP32</b><small>感測、跌倒判斷、圍欄</small></div>
+<div class="arrow">WiFi 同步 ↓</div>
+<div class="node" id="nRtdb"><b>Realtime Database</b><small>/users/U001/…</small></div>
+<div class="arrow">觸發 ↓</div>
+<div class="node" id="nFn"><b>Cloud Functions</b><small>判斷警報、節流</small></div>
+<div class="arrow">Firestore + FCM ↓</div>
+<div class="node" id="nApp"><b>照護者 App</b><small>推播、警報紀錄</small></div>
+<div class="node line" id="nLine"><b>LINE 通知</b><small>裝置直接推送給家屬</small></div>
+</div>
+<div class="log" id="log" aria-live="polite"></div>
+</section>
+
+<section class="phones">
+<div class="phone"><div class="screen">
+<div class="push" id="push"><b id="pushT"></b><span id="pushM"></span></div>
+<div class="bar">照護者 App</div>
+<div class="app">
+<div class="stats">
+<div class="stat" id="sHr"><b class="num" id="aHr">--</b>心率 bpm</div>
+<div class="stat" id="sSp"><b class="num" id="aSp">--</b>血氧 %</div>
+<div class="stat"><b class="num" id="aSteps">0</b>今日步數</div>
+<div class="stat" id="sFence"><b id="aFence">--</b>圍欄狀態</div>
+</div>
+<svg class="map" id="map" aria-label="地圖：圍欄範圍與長者位置"></svg>
+<div class="alerts" id="alerts"><div class="empty">目前沒有警報</div></div>
+</div>
+</div></div>
+<div class="phone"><div class="screen">
+<div class="bar lg">LINE｜智慧照護通知</div>
+<div class="chat" id="chat"><div class="msg">家屬已加入通知群組。發生跌倒、健康異常或離開安全範圍時，這裡會收到訊息。</div></div>
+</div></div>
+</section>
+</main>
+<p class="note">以上為模擬資料。判斷邏輯與門檻值和韌體、Cloud Functions 相同：跌倒閾值 2.5 g 或 300°/s、心率 50–120 bpm、血氧低於 90%、圍欄半徑 500 公尺、跌倒警報冷卻 30 秒。展示時沒有載入 AI 模型，使用韌體的閾值模式（衝擊後靜止即判定跌倒）。</p>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const C={fallG:2.5,gyro:300,post:25,still:10,stillG:0.3,hrMin:50,hrMax:120,spo2:90,rearm:30000,center:[25.0330,121.5654],radius:500};
+const S={mode:'normal',t:0,acc:[],buf:[],pending:-1,peak:0,steps:0,prev:1,lastStep:0,alertSent:false,alertAt:0,
+ hr:76,sp:97,lat:C.center[0]+0.0008,lng:C.center[1]-0.0006,target:null,trail:[],inside:null,cloudInside:null,
+ lineSent:{},cloudSent:{},fallFlag:false,fallSeq:0};
+const now=()=>Date.now();
+const clock=()=>new Date().toLocaleTimeString('zh-TW',{hour12:false});
+const throttle=()=>$('fast').checked?15000:300000;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function log(tag,label,text){
+  const d=document.createElement('div');
+  d.innerHTML=`<span class="t num">${clock()}</span><span class="tag ${tag}">${label}</span><span>${esc(text)}</span>`;
+  const L=$('log');L.prepend(d);while(L.children.length>80)L.lastChild.remove();
+}
+function hit(ids){ids.forEach((id,i)=>setTimeout(()=>{const n=$(id);n.classList.add('hit');setTimeout(()=>n.classList.remove('hit'),900)},i*350))}
+
+/* 地理 */
+function meters(lat,lng){const k=Math.cos(C.center[0]*Math.PI/180);return[(lng-C.center[1])*111320*k,(lat-C.center[0])*110540]}
+function hav(a1,o1,a2,o2){const r=x=>x*Math.PI/180,dA=r(a2-a1),dO=r(o2-o1);const a=Math.sin(dA/2)**2+Math.cos(r(a1))*Math.cos(r(a2))*Math.sin(dO/2)**2;return 6371000*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))}
+const dist=()=>hav(S.lat,S.lng,C.center[0],C.center[1]);
+
+/* 通知 */
+function lineMsg(text){
+  const m=document.createElement('div');m.className='msg';m.textContent=text;
+  const s=document.createElement('small');s.textContent=clock();m.append(s);
+  $('chat').append(m);$('chat').scrollTop=1e6;
+}
+function lineAlert(type,text){
+  if(type!=='fall'&&S.lineSent[type]&&now()-S.lineSent[type]<throttle())return; // 同類型節流中
+  S.lineSent[type]=now();hit(['nDev','nLine']);log('line','LINE','推送給家屬：'+text.split('\n')[0]);lineMsg(text);
+}
+const gpsText=()=>`位置：${S.lat.toFixed(6)}, ${S.lng.toFixed(6)}\nGoogle Maps：https://maps.google.com/?q=${S.lat.toFixed(6)},${S.lng.toFixed(6)}`;
+const alerts=[];
+function cloudAlert(type,severity,title,msg){
+  if(type!=='fall'&&S.cloudSent[type]&&now()-S.cloudSent[type]<throttle()){log('fn','Functions',`${title}：5 分鐘內已發過，略過`);return}
+  S.cloudSent[type]=now();
+  hit(['nDev','nRtdb','nFn','nApp']);
+  setTimeout(()=>{
+    log('fn','Functions',`建立警報 alerts（${type}，${severity}）並發送 FCM`);
+    alerts.unshift({severity,title,msg,time:clock()});renderAlerts();
+    $('pushT').textContent=title;$('pushM').textContent=msg;$('push').classList.add('show');
+    clearTimeout(S.pushT);S.pushT=setTimeout(()=>$('push').classList.remove('show'),4000);
+    log('app','App','收到推播：'+title);
+  },1100);
+}
+function renderAlerts(){
+  $('alerts').innerHTML=alerts.length?alerts.slice(0,8).map(a=>`<div class="al ${a.severity}"><b>${esc(a.title)}｜${a.severity==='critical'?'緊急':'高'}</b>${esc(a.msg)}<br><span class="num">${a.time}</span></div>`).join(''):'<div class="empty">目前沒有警報</div>';
+}
+
+/* 感測資料產生 */
+function sample(){
+  S.t++;const t=S.t/50;let a,g;
+  if(S.mode==='fall'){
+    S.fallSeq++;
+    if(S.fallSeq<20){a=0.6+Math.random()*0.15;g=60+Math.random()*30}          // 失去平衡
+    else if(S.fallSeq<24){a=3.1+Math.random()*0.5;g=380+Math.random()*60}       // 撞擊
+    else{a=1+(Math.random()-0.5)*0.04;g=Math.random()*4}                         // 倒地不動
+  }else{
+    a=1+0.32*Math.sin(t*2*Math.PI*1.8)+(Math.random()-0.5)*0.12;g=20+Math.random()*25;
+  }
+  return{a,g};
+}
+
+/* 韌體同款：兩階段跌倒偵測（閾值模式） */
+function fallDetect(a,g){
+  if(a>1.2&&S.prev<=1.2&&now()-S.lastStep>300){S.steps++;S.lastStep=now()}
+  S.prev=a;S.buf.push(a);if(S.buf.length>50)S.buf.shift();
+  if(S.pending<0){
+    if(a>C.fallG||g>C.gyro){S.pending=C.post;S.peak=a;log('dev','ESP32',`閾值觸發：加速度 ${a.toFixed(2)} g，角速度 ${g.toFixed(0)}°/s，收集後續 0.5 秒資料`);$('devState').textContent='跌倒偵測：閾值觸發，收集後續資料中…'}
+    return null;
+  }
+  if(a>S.peak)S.peak=a;
+  if(--S.pending>0)return null;
+  S.pending=-1;
+  const last=S.buf.slice(-C.still),dev=last.reduce((s,x)=>s+Math.abs(x-1),0)/last.length;
+  if(dev<C.stillG)return{peak:S.peak};
+  log('dev','ESP32','衝擊後仍在活動，判定非跌倒');$('devState').textContent='跌倒偵測：待命中（閾值模式）';
+  return null;
+}
+
+function onFall(r){
+  if(S.alertSent)return;
+  S.alertSent=true;S.alertAt=now();S.fallFlag=true;
+  $('devState').textContent=`跌倒偵測：確認跌倒（衝擊 ${r.peak.toFixed(2)} g），30 秒後重新啟用`;
+  log('dev','ESP32',`確認跌倒：衝擊後靜止，衝擊力 ${r.peak.toFixed(2)} g`);
+  lineAlert('fall',`【跌倒警報】\n使用者 U001 偵測到跌倒！\n時間：${new Date().toLocaleString('zh-TW',{hour12:false})}\n${gpsText()}\n請立即確認安全狀況！`);
+  log('rtdb','RTDB','push /users/U001/fallEvents');
+  cloudAlert('fall','critical','跌倒警報',`偵測到疑似跌倒，請立即確認長者狀況。位置 ${S.lat.toFixed(5)}, ${S.lng.toFixed(5)}`);
+}
+
+/* 50 Hz 迴圈 */
+setInterval(()=>{
+  const {a,g}=sample();S.acc.push(a);if(S.acc.length>250)S.acc.shift();
+  const r=fallDetect(a,g);if(r)onFall(r);
+  if(S.alertSent&&now()-S.alertAt>=C.rearm){S.alertSent=false;S.fallFlag=false;$('devState').textContent='跌倒偵測：冷卻結束，重新啟用';log('dev','ESP32','跌倒警報冷卻結束，重新啟用')}
+},20);
+
+/* 1 秒：健康數值、移動、圍欄 */
+let tick=0;
+setInterval(()=>{
+  tick++;
+  const tgtHr=S.mode==='hr'?136:(S.mode==='fall'?92:76),tgtSp=S.mode==='sp'?86:97;
+  S.hr+=(tgtHr-S.hr)*0.35+(Math.random()-0.5)*2;S.sp+=(tgtSp-S.sp)*0.35+(Math.random()-0.5)*0.6;
+  if(S.target){const k=0.18;S.lat+=(S.target[0]-S.lat)*k;S.lng+=(S.target[1]-S.lng)*k}
+  else if(S.mode!=='fall'){S.lat+=(Math.random()-0.5)*0.00003;S.lng+=(Math.random()-0.5)*0.00003}
+  S.trail.push([S.lat,S.lng]);if(S.trail.length>120)S.trail.shift();
+  const hr=Math.round(S.hr),sp=Math.min(100,Math.round(S.sp));
+  $('rHr').textContent=hr;$('rSp').textContent=sp;$('rDist').textContent=Math.round(dist());
+
+  // 裝置端圍欄：只在「圍欄內 → 圍欄外」時通知
+  const inside=dist()<=C.radius;
+  if(S.inside===true&&!inside){log('dev','ESP32',`離開安全範圍，距中心 ${Math.round(dist())} 公尺`);lineAlert('geofence',`【圍欄越界警報】\n使用者 U001 已離開安全範圍！\n時間：${new Date().toLocaleString('zh-TW',{hour12:false})}\n目前${gpsText()}\n請確認使用者是否安全！`)}
+  if(S.inside===false&&inside)log('dev','ESP32','已回到安全範圍');
+  S.inside=inside;
+
+  // 每 3 秒：健康檢查
+  if(tick%3===0){
+    if(hr<C.hrMin||hr>C.hrMax)lineAlert('hr',`【健康異常警報】\n使用者 U001\n時間：${new Date().toLocaleString('zh-TW',{hour12:false})}\n心率${hr>C.hrMax?'過高':'過低'}：${hr} bpm（正常範圍 50–120 bpm）\n請關注使用者健康狀況！`);
+    if(sp<C.spo2)lineAlert('sp',`【健康異常警報】\n使用者 U001\n時間：${new Date().toLocaleString('zh-TW',{hour12:false})}\n血氧過低：${sp}%（警戒值 90%）\n請關注使用者健康狀況！`);
+  }
+  // 每 5 秒：位置上傳 → onLocationWrite
+  if(tick%5===0){
+    log('rtdb','RTDB','set /users/U001/location');
+    const cin=dist()<=C.radius;
+    if(S.cloudInside===true&&!cin)cloudAlert('geofenceExit','high','地理圍欄警報',`長者已離開住家周邊，距中心 ${Math.round(dist())} 公尺（半徑 500 公尺）`);
+    S.cloudInside=cin;
+    $('aFence').textContent=cin?'範圍內':'已離開';$('sFence').classList.toggle('alert',!cin);
+  }
+  // 每 10 秒：Firebase 同步 → onHealthDataCreate
+  if(tick%10===0){
+    log('rtdb','RTDB',`set /latest、push /healthData（心率 ${hr}、血氧 ${sp}）`);
+    if(hr<C.hrMin||hr>C.hrMax)cloudAlert('abnormalHeartRate','high','心率異常警報',`心率 ${hr} bpm 異常（正常範圍 50–120 bpm）`);
+    if(sp<C.spo2)cloudAlert('lowSpO2','high','血氧過低警報',`血氧 ${sp}% 低於警戒值 90%`);
+    renderApp(hr,sp);
+  }
+  drawMap();
+},1000);
+
+function renderApp(hr,sp){
+  $('aHr').textContent=hr;$('aSp').textContent=sp;$('aSteps').textContent=S.steps;
+  $('sHr').classList.toggle('alert',hr<C.hrMin||hr>C.hrMax);$('sSp').classList.toggle('alert',sp<C.spo2);
+  const ins=dist()<=C.radius;$('aFence').textContent=ins?'範圍內':'已離開';$('sFence').classList.toggle('alert',!ins);
+}
+
+/* 地圖 */
+function drawMap(){
+  const svg=$('map'),w=svg.clientWidth||300,h=svg.clientHeight||150,sc=Math.min(w,h)/(C.radius*2.9);
+  const P=([la,lo])=>{const[x,y]=meters(la,lo);return[(w/2+x*sc).toFixed(1),(h/2-y*sc).toFixed(1)]};
+  const pts=S.trail.map(P).map(p=>p.join(',')).join(' ');const[x,y]=P([S.lat,S.lng]);
+  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  svg.innerHTML=`<circle cx="${w/2}" cy="${h/2}" r="${C.radius*sc}" fill="rgba(232,121,43,.12)" stroke="#E8792B" stroke-width="2" stroke-dasharray="6 4"/>
+<polyline points="${pts}" fill="none" stroke="#2F6FDB" stroke-width="2" opacity=".7"/>
+<circle cx="${x}" cy="${y}" r="7" fill="#2F6FDB" stroke="#fff" stroke-width="2"/>`;
+}
+
+/* 加速度圖 */
+const cv=$('cv');
+function draw(){
+  const w=cv.clientWidth,h=cv.clientHeight,dpr=devicePixelRatio||1;
+  if(cv.width!==w*dpr){cv.width=w*dpr;cv.height=h*dpr}
+  const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
+  const Y=v=>h-8-(Math.min(v,4)/4)*(h-16);
+  x.strokeStyle='#8A94A6';x.setLineDash([5,5]);x.beginPath();x.moveTo(0,Y(2.5));x.lineTo(w,Y(2.5));x.stroke();x.setLineDash([]);
+  x.strokeStyle='#E8792B';x.lineWidth=2;x.beginPath();
+  S.acc.forEach((v,i)=>{const px=i/(249)*w;i?x.lineTo(px,Y(v)):x.moveTo(px,Y(v))});x.stroke();
+  $('rAcc').textContent=(S.acc[S.acc.length-1]||1).toFixed(2);
+  requestAnimationFrame(draw);
+}
+const ro=new ResizeObserver(()=>{cv.width=0;drawMap()});ro.observe(cv);
+requestAnimationFrame(draw);
+
+/* 按鈕 */
+const modes={bNormal:'normal',bFall:'fall',bHr:'hr',bSp:'sp'};
+function setMode(id){
+  document.querySelectorAll('#btns button').forEach(b=>b.classList.toggle('on',b.id===id));
+}
+Object.entries(modes).forEach(([id,m])=>$(id).addEventListener('click',()=>{
+  S.mode=m;S.fallSeq=0;setMode(id);
+  log('dev','ESP32',{normal:'情境：正常活動',fall:'情境：長者跌倒',hr:'情境：心率升高',sp:'情境：血氧下降'}[m]);
+  if(m==='normal'&&!S.alertSent)$('devState').textContent='跌倒偵測：待命中（閾值模式）';
+}));
+$('bOut').addEventListener('click',()=>{S.target=[C.center[0]+0.0050,C.center[1]+0.0035];setMode('bOut');log('dev','ESP32','情境：長者往外走')});
+$('bIn').addEventListener('click',()=>{S.target=[C.center[0]+0.0008,C.center[1]-0.0006];setMode('bIn');log('dev','ESP32','情境：長者走回家')});
+
+log('dev','ESP32','開機完成，跌倒偵測模式：閾值判斷');
+renderApp(76,97);drawMap();
+}
+</script>
+</body>
+</html>
