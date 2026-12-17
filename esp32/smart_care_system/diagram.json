@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "author": "smart-elderly-care-system",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "imu", "top": -140, "left": 160, "attrs": {} },
+    { "type": "wokwi-pushbutton", "id": "btn", "top": 170, "left": 190, "attrs": { "color": "red" } },
+    { "type": "wokwi-buzzer", "id": "bz", "top": -130, "left": -150, "attrs": { "volume": "0.2" } },
+    { "type": "wokwi-led", "id": "led", "top": 150, "left": -150, "attrs": { "color": "red" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 230, "left": -110, "rotate": 90, "attrs": { "value": "220" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "imu:VCC", "esp:3V3", "red", [] ],
+    [ "imu:GND", "esp:GND.2", "black", [] ],
+    [ "imu:SDA", "esp:21", "green", [] ],
+    [ "imu:SCL", "esp:22", "gold", [] ],
+    [ "btn:1.l", "esp:27", "orange", [] ],
+    [ "btn:2.l", "esp:GND.3", "black", [] ],
+    [ "bz:2", "esp:26", "purple", [] ],
+    [ "bz:1", "esp:GND.1", "black", [] ],
+    [ "led:A", "r1:1", "blue", [] ],
+    [ "r1:2", "esp:25", "blue", [] ],
+    [ "led:C", "esp:GND.1", "black", [] ]
+  ],
+  "dependencies": {}
+}

@@ -13,6 +13,9 @@
 
 #include "health_monitor.h"
 #include "config.h"
+
+#if ENABLE_HEALTH
+
 #include <Wire.h>
 #include "MAX30105.h"           // SparkFun MAX3010x 函式庫
 #include "heartRate.h"          // 心率計算演算法
@@ -203,6 +206,22 @@ HealthData healthMonitorRead() {
 
   return data;
 }
+
+#else  // ENABLE_HEALTH == 0：沒有 MAX30102，永遠回報「沒有量測」
+
+bool healthMonitorInit() {
+  Serial.println("[健康監測] 已停用（config.h 的 ENABLE_HEALTH = 0）");
+  return false;
+}
+
+void healthMonitorUpdate() {}
+
+HealthData healthMonitorRead() {
+  HealthData data = {0, 0, false, false};
+  return data;
+}
+
+#endif // ENABLE_HEALTH
 
 bool healthIsAbnormal(const HealthData &data) {
   if (!data.isValid) return false;

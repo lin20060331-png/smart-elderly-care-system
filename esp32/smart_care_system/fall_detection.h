@@ -48,4 +48,7 @@ uint32_t fallGetStepCount();
 // 重置步數計數器
 void fallResetStepCount();
 
+// 取得最近一筆 IMU 讀數（加速度 g、角速度 度/秒）；還沒有讀數時回傳 false
+bool fallGetLastImu(ImuData &data);
+
 #endif // FALL_DETECTION_H

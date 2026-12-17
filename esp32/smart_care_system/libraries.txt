@@ -1,0 +1,3 @@
+# Wokwi 用的函式庫清單（Arduino IDE 不會讀這個檔案）
+# 開啟 ENABLE_GPS 時加上 TinyGPSPlus，開啟 ENABLE_HEALTH 時加上 SparkFun MAX3010x Pulse and Proximity Sensor Library
+ArduinoJson

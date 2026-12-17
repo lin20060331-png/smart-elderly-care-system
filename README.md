@@ -102,7 +102,7 @@ smart-elderly-care-system/
 
 - **金鑰與密碼**：`config.h` 的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_CHANNEL_ACCESS_TOKEN`、`PAIRING_CODE` 和 `app_config.dart` 的 `GOOGLE_MAPS_API_KEY`、`ELDER_PAIRING_CODE` 在 repo 裡都是佔位字串，燒錄或建置前換成自己的值，真正的值不要 commit。
 - **Firebase Database Secret**：裝置用 Database Secret 寫入 Realtime Database，這把密鑰可以讀寫整個資料庫，只放在裝置的 `config.h`，不要外流。
-- **HTTPS**：ESP32 連 LINE Messaging API 時會用內建的 DigiCert Global Root G3 根憑證驗證伺服器（`notification.cpp`）。
+- **HTTPS**：ESP32 連 Firebase 與 LINE 時會用內建的根憑證（GTS Root R1、DigiCert Global Root G3）驗證伺服器（`network.cpp`）。
 - **照護者綁定**：App 匿名登入後，用長者 ID 和裝置的配對碼申請綁定，由 Cloud Functions 比對裝置登記的配對碼，正確才把長者加入 `caregivers/{uid}.elderIds`；App 不能自己改 `elderIds`。同一位長者 10 分鐘內配對碼錯誤 5 次就會暫時鎖住。
 
 ### 2.2 Firebase 專案
@@ -136,6 +136,11 @@ smart-elderly-care-system/
 | MPU6050 | SCL | GPIO 22 |
 | MAX30102 | SDA | GPIO 21 (共用 I2C) |
 | MAX30102 | SCL | GPIO 22 (共用 I2C) |
+| 按鈕 | 一腳 / 另一腳 | GPIO 27 / GND（使用內建上拉） |
+| 蜂鳴器 | + / - | GPIO 26 / GND |
+| LED | 經 220Ω 電阻 / 另一腳 | GPIO 25 / GND |
+
+- 沒有的硬體在 `config.h` 的「功能開關」設成 0（`ENABLE_HEALTH`、`ENABLE_GPS`、`ENABLE_BUTTON`），不用接也不用裝它的函式庫。
 
 ### 2.6 整合測試
 
@@ -169,7 +174,7 @@ smart-elderly-care-system/
 |------|------------|
 | Arduino IDE | 2.x 以上 |
 | ESP32 Board Manager URL | `https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json` |
-| ESP32 Board Package | `esp32 by Espressif Systems` v2.0.x 以上 |
+| ESP32 Board Package | `esp32 by Espressif Systems` **v2.0.17**（建議；下載量小，且 TensorFlowLite_ESP32 相容性較好） |
 | 開發板型號 | ESP32 Dev Module（或依實際硬體選擇） |
 | USB 驅動程式 | CP2102 或 CH340（依開發板晶片而定） |
 
@@ -205,14 +210,14 @@ smart-elderly-care-system/
 
 在 Arduino IDE 中，透過「程式庫管理員」(Library Manager) 安裝以下函式庫：
 
-| 函式庫名稱 | 用途 |
-|-----------|------|
-| TinyGPS++ | GPS NMEA 資料解析 |
-| Adafruit MPU6050 | MPU6050 六軸感測器驅動 |
-| SparkFun MAX3010x Sensor Library | MAX30102 心率血氧感測器驅動 |
-| Firebase ESP32 Client | ESP32 Firebase Realtime Database 連線 |
-| ArduinoJson | JSON 資料序列化與解析 |
-| TensorFlowLite_ESP32 | TFLite Micro 推論引擎（ESP32 專用） |
+| 函式庫名稱 | 用途 | 什麼時候需要 |
+|-----------|------|------|
+| ArduinoJson | JSON 資料序列化與解析 | 一定要 |
+| TinyGPS++ | GPS NMEA 資料解析 | `ENABLE_GPS = 1` |
+| SparkFun MAX3010x Pulse and Proximity Sensor Library | MAX30102 心率血氧感測器驅動 | `ENABLE_HEALTH = 1` |
+| TensorFlowLite_ESP32 | TFLite Micro 推論引擎（ESP32 專用） | 資料夾裡有 `fall_detection_model.h` 時 |
+
+MPU6050、WiFi、HTTPS 都用 ESP32 開發板套件內建的功能，不用另外安裝。Firebase 改用 REST API，不需要 Firebase ESP32 Client 函式庫。
 
 安裝步驟：
 
@@ -313,7 +318,21 @@ firebase --version
 
 ### 5.2 config.h 設定（ESP32）
 
-開啟 `esp32/smart_care_system/config.h`，填入以下欄位：
+開啟 `esp32/smart_care_system/config.h`。先看最上面的「功能開關」：
+
+```cpp
+#define ENABLE_BUTTON   1   // 緊急按鈕 + 蜂鳴器 + LED
+#define ENABLE_HEALTH   0   // MAX30102 心率血氧
+#define ENABLE_GPS      0   // NEO-6M GPS 與電子圍欄
+#define ENABLE_WIFI     0   // WiFi（下面兩項需要它）
+#define ENABLE_FIREBASE 0   // 上傳到 Firebase
+#define ENABLE_LINE     0   // LINE 推播
+```
+
+建議一步一步打開：先全部網路功能關閉，確認序列埠有感測器資料；再開 WiFi、Firebase，最後開 LINE。
+網路功能關閉時，原本要上傳和發送的內容會印在序列埠，可以先檢查資料對不對。
+
+用到網路功能時，再填入以下欄位：
 
 ```cpp
 // 長者 ID 與配對碼（配對碼要和 App 的 ELDER_PAIRING_CODE 相同）
@@ -324,8 +343,8 @@ firebase --version
 #define WIFI_SSID "你的WiFi名稱"
 #define WIFI_PASSWORD "你的WiFi密碼"
 
-// Firebase 設定
-#define FIREBASE_HOST "your-project-id.firebaseio.com"
+// Firebase 設定（只填網域，不要 https:// 也不要結尾的 /）
+#define FIREBASE_HOST "your-project-default-rtdb.asia-southeast1.firebasedatabase.app"
 #define FIREBASE_AUTH "你的Firebase資料庫密碼"
 
 // LINE Messaging API 設定
@@ -468,9 +487,10 @@ python convert_to_header.py
    - 開發板：`ESP32 Dev Module`
    - Upload Speed：`921600`
    - Flash Size：`4MB (32Mb)`
+   - Partition Scheme：`Huge APP (3MB No OTA/1MB SPIFFS)`（放進 AI 模型後程式較大，選這個比較保險）
    - Port：選擇 ESP32 連接的序列埠
 5. 點選 **上傳** 按鈕
-6. 上傳成功後，開啟序列埠監控器（鮑率 115200），應該會看到 `智慧長照系統 v1.2  使用者 ID: U001`，最後出現 `[系統] 初始化完成`
+6. 上傳成功後，開啟序列埠監控器（鮑率 115200），應該會看到 `智慧長照系統 v2.0  使用者 U001`，最後出現 `[系統] 初始化完成`，之後每秒印一行 `[感測] 加速度 …`
 
 ### 步驟 4：Flutter APP 建置與安裝
 

@@ -26,17 +26,17 @@ ESP32 穿戴裝置 ──(Realtime Database)──> Cloud Functions ──(Fires
 
 | 檔案 | 主要函式 | 說明 |
 |------|---------|------|
-| `smart_care_system.ino` | `setup()`、`loop()`、`sensorTask()` | `sensorTask`（FreeRTOS，50 Hz）讀 MPU6050、MAX30102、GPS；`loop()` 處理 WiFi、Firebase、LINE，HTTPS 卡住時不影響取樣 |
-| `config.h` | — | 腳位、網路、門檻值與時間間隔設定 |
-| `fall_detection.*` | `fallDetectionInit`、`fallReadImuData`、`fallDetect`、`fallIsAiEnabled`、`fallGetStepCount` | 50 筆滑動視窗 + Z-score 標準化後送 TFLite 推論；若尚未產生模型標頭檔，自動改用加速度／角速度閾值判斷 |
-| `health_monitor.*` | `healthMonitorInit`、`healthMonitorUpdate`、`healthMonitorRead`、`healthIsAbnormal` | MAX30102 持續輪詢計算心率與血氧；無有效量測時回報無效，不填假值 |
-| `gps_module.*` | `gpsInit`、`gpsUpdate`、`gpsGetData`、`gpsGetEpochMs` | NEO-6M 解析；超過 5 秒未更新的定位視為無效 |
-| `geofence.*` | `geofenceSetZones`、`geofenceCheck`、`geofenceCalcDistance` | 每分鐘下載 App 設定的圍欄（最多 5 個），離開所有圍欄時發 LINE 通知；下載到之前用 `config.h` 的預設圍欄 |
-| `firebase_sync.*` | `firebaseInit`、`firebaseSyncData`、`firebaseSendFallEvent`、`firebaseRegisterDevice`、`firebaseFetchGeofences` | 讀寫 Realtime Database（路徑見第 4 節） |
-| `notification.*` | `notifySendFallAlert`、`notifySendGeofenceAlert`、`notifySendMessage` | LINE Messaging API push；同類型 5 分鐘節流，跌倒每次都發送；用 DigiCert Global Root G3 驗證 LINE 伺服器憑證 |
-| `wifi_manager.*` | `wifiInit`、`wifiEnsureConnection`、`wifiInitTime`、`wifiGetEpochMs` | WiFi 非阻塞重連；重連後重新同步 NTP；時間未同步時回傳 0 |
+| `smart_care_system.ino` | `setup()`、`loop()`、`sensorTask()` | `sensorTask`（FreeRTOS，50 Hz）讀感測器、跌倒偵測、按鈕；`loop()` 處理求救／跌倒事件與每秒的網路工作，HTTPS 卡住時不影響取樣和按鈕 |
+| `config.h` | — | 功能開關（`ENABLE_*`）、帳號、腳位、門檻值與時間間隔 |
+| `fall_detection.*` | `fallDetectionInit`、`fallDetect`、`fallIsAiEnabled`、`fallGetStepCount`、`fallGetLastImu` | MPU6050 讀取；50 筆滑動視窗 + Z-score 標準化後送 TFLite 推論；沒有模型標頭檔時改用閾值判斷 |
+| `alarm.*` | `alarmInit`、`alarmUpdate`、`alarmStartFallCountdown` | 按鈕、蜂鳴器、LED：長按 2 秒求救；偵測到跌倒後倒數 15 秒，按一下取消誤報，沒人按才確認 |
+| `health_monitor.*` | `healthMonitorInit`、`healthMonitorUpdate`、`healthMonitorRead` | MAX30102 心率血氧（`ENABLE_HEALTH`）；無有效量測時回報無效，不填假值 |
+| `location.*` | `gpsUpdate`、`gpsGetData`、`geofenceSetZones`、`geofenceCheck` | NEO-6M GPS（`ENABLE_GPS`）與電子圍欄；超過 5 秒未更新的定位視為無效 |
+| `network.*` | `networkInit`、`networkLoop`、`firebaseSyncData`、`firebaseSendFallEvent`、`firebaseSendSosEvent`、`lineSendFallAlert`、`lineSendSosAlert` | WiFi 重連與 NTP 校時；Firebase 與 LINE 共用一個 HTTPS 函式（Firebase 走 REST API，不用 Firebase 函式庫）；分別用 GTS Root R1、DigiCert Global Root G3 驗證憑證。功能關閉時把要上傳／發送的內容印在序列埠 |
 
-主要參數（`config.h`）：IMU 取樣 50 Hz、模型輸入 300 個特徵（50 × 6）、TFLite 記憶體 24 KB、AI 信心門檻 0.7、跌倒警報 30 秒後重新啟用、Firebase 同步每 10 秒。
+主要參數（`config.h`）：IMU 取樣 50 Hz、模型輸入 300 個特徵（50 × 6）、TFLite 記憶體 24 KB、AI 信心門檻 0.7、跌倒取消倒數 15 秒、跌倒警報 30 秒後重新啟用、Firebase 同步每 10 秒。
+
+韌體 v2.0 起，原本的 `wifi_manager`、`firebase_sync`、`notification` 合併為 `network`，`gps_module`、`geofence` 合併為 `location`，並移除 Firebase ESP32 Client 函式庫（約數百 KB），讓程式放得進 ESP32 預設的程式空間。
 
 ## 3. 雲端（`firebase/`）
 

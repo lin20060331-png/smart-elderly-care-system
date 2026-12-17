@@ -74,6 +74,10 @@ static uint32_t stepCount = 0;
 static unsigned long lastStepTimeMs = 0;
 static float prevMagnitude = 1.0f; // 上一次合成加速度
 
+// 最近一筆讀數（給序列埠顯示用）
+static ImuData lastImu = {0, 0, 0, 0, 0, 0};
+static bool hasLastImu = false;
+
 // MPU6050 暫存器定義
 #define MPU6050_REG_PWR_MGMT_1   0x6B
 #define MPU6050_REG_SMPLRT_DIV   0x19
@@ -230,7 +234,7 @@ static void updateStepCounter(float magnitude) {
 
 bool fallDetectionInit() {
   // 初始化 I2C（若尚未初始化）
-  Wire.begin(MPU6050_SDA_PIN, MPU6050_SCL_PIN);
+  Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.setClock(400000); // 400kHz 快速模式
 
   // MPU6050 開機預設是睡眠模式
@@ -312,6 +316,8 @@ FallResult fallDetect() {
   if (!fallReadImuData(imuData)) {
     return result; // 讀取失敗，不觸發警報
   }
+  lastImu = imuData;
+  hasLastImu = true;
 
   // 計算合成加速度（g）與合成角速度（度/秒）
   float accelMag = sqrtf(imuData.ax * imuData.ax +
@@ -381,4 +387,9 @@ uint32_t fallGetStepCount() {
 
 void fallResetStepCount() {
   stepCount = 0;
+}
+
+bool fallGetLastImu(ImuData &data) {
+  data = lastImu;
+  return hasLastImu;
 }
