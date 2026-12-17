@@ -4,6 +4,14 @@
 
 長者配戴 ESP32 裝置，跌倒、走出設定範圍或心率血氧異常時，照護者會在 Flutter App 收到推播，家屬也會收到 LINE 通知。跌倒判斷用的是我們自己訓練的 TFLite 模型，雲端使用 Firebase。
 
+### 專案背景與個人分工
+
+- **開發時間**：2026 年，團隊參加 2026 智慧醫護創新科技全國應用大賽，獲創新科技組第二名。
+- **本 repo**：賽後整理公開的版本，因此 commit 紀錄從整理時才開始，不代表實際開發歷程。
+- **本人（[@lin20060331-png](https://github.com/lin20060331-png)）負責**：Flutter 照護者 App 與 Firebase 雲端（Cloud Functions、Firestore／Realtime Database 資料結構與安全規則、FCM 推播）。
+  - App：`flutter_app/`
+  - 雲端：`firebase/`
+
 ## 目錄
 
 1. [專案簡介](#1-專案簡介)
@@ -713,14 +721,6 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 | `health` | 健康監測相關 |
 | `firebase` | Firebase 相關 |
 
-### 10.4 分支策略
-
-| 分支 | 用途 |
-|------|------|
-| `main` | 穩定版本，隨時可部署 |
-| `develop` | 開發整合分支 |
-| `feature/<名稱>` | 功能開發分支 |
-| `fix/<名稱>` | 錯誤修復分支 |
 ## 11. 授權與聯絡
 
 ### 授權條款
