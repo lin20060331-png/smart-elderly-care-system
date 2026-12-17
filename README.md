@@ -4,7 +4,7 @@
 
 **[▶ 線上模擬展示](https://lin20060331-png.github.io/smart-elderly-care-system/)**：不需硬體，在瀏覽器模擬跌倒、心率血氧異常、走出圍欄，看裝置、雲端、App 推播與 LINE 通知的完整流程。
 
-長者配戴 ESP32 裝置，跌倒、走出設定範圍或心率血氧異常時，照護者會在 Flutter App 收到推播，家屬也會收到 LINE 通知。跌倒判斷用的是我們自己訓練的 TFLite 模型，雲端使用 Firebase。
+長者配戴 ESP32 裝置，跌倒、走出設定範圍或心率血氧異常時，照護者會在 Flutter App 收到推播，家屬也會收到 LINE 通知。跌倒判斷先用加速度閾值篩選，再用公開資料集 SisFall 訓練的 TFLite 模型確認，雲端使用 Firebase。
 
 ### 專案背景與個人分工
 
@@ -89,7 +89,9 @@ smart-elderly-care-system/
 │   ├── firestore.indexes.json    # Firestore 複合索引
 │   └── database_structure.json   # 資料結構說明
 └── ai_model/
-    ├── train_fall_detection.py   # AI 模型訓練腳本
+    ├── train_fall_detection.py   # AI 模型訓練腳本（SisFall）
+    ├── sisfall_dataset.py        # SisFall 載入、座標轉換與切窗
+    ├── metrics.json              # 測試結果
     ├── convert_to_header.py      # 將 .tflite 轉為 ESP32 標頭檔
     ├── requirements.txt          # Python 依賴
     └── README.md                 # 模型說明
@@ -215,7 +217,7 @@ smart-elderly-care-system/
 | ArduinoJson | JSON 資料序列化與解析 | 一定要 |
 | TinyGPS++ | GPS NMEA 資料解析 | `ENABLE_GPS = 1` |
 | SparkFun MAX3010x Pulse and Proximity Sensor Library | MAX30102 心率血氧感測器驅動 | `ENABLE_HEALTH = 1` |
-| TensorFlowLite_ESP32 | TFLite Micro 推論引擎（ESP32 專用） | 資料夾裡有 `fall_detection_model.h` 時 |
+| TensorFlowLite_ESP32 | TFLite Micro 推論引擎（ESP32 專用） | `ENABLE_AI = 1` |
 
 MPU6050、WiFi、HTTPS 都用 ESP32 開發板套件內建的功能，不用另外安裝。Firebase 改用 REST API，不需要 Firebase ESP32 Client 函式庫。
 
@@ -324,6 +326,7 @@ firebase --version
 #define ENABLE_BUTTON   1   // 緊急按鈕 + 蜂鳴器 + LED
 #define ENABLE_HEALTH   0   // MAX30102 心率血氧
 #define ENABLE_GPS      0   // NEO-6M GPS 與電子圍欄
+#define ENABLE_AI       0   // AI 確認跌倒（需要 TensorFlowLite_ESP32 函式庫）
 #define ENABLE_WIFI     0   // WiFi（下面兩項需要它）
 #define ENABLE_FIREBASE 0   // 上傳到 Firebase
 #define ENABLE_LINE     0   // LINE 推播
@@ -447,6 +450,10 @@ firebase deploy --only functions
 
 ### 步驟 2：AI 模型訓練與匯出
 
+repo 已附上訓練好的模型（`esp32/smart_care_system/fall_detection_model.h`），不重新訓練可以跳過這一步。
+
+訓練資料使用公開資料集 **SisFall**（Sucerquia et al., 2017）：38 位受試者（23 位年輕人、15 位 60 歲以上長者），裝置綁在腰上，共 4505 筆跌倒與日常動作試驗。資料集不放在 repo 裡，請自行下載解壓縮。
+
 ```bash
 # 2.1 進入 AI 模型目錄
 cd ai_model
@@ -458,8 +465,8 @@ source venv/bin/activate    # Windows: venv\Scripts\activate
 # 2.3 安裝依賴
 pip install -r requirements.txt
 
-# 2.4 執行訓練腳本
-python train_fall_detection.py
+# 2.4 執行訓練腳本（--data 指向含 SA01、SE01… 子資料夾的 SisFall 資料夾）
+python train_fall_detection.py --data /path/to/SisFall_dataset
 ```
 
 訓練完成後，確認產生以下檔案：
@@ -467,9 +474,10 @@ python train_fall_detection.py
 | 檔案 | 說明 |
 |------|------|
 | `fall_detection_model.keras` | Keras 模型 |
-| `fall_detection.tflite` | TFLite 量化模型 |
+| `fall_detection.tflite` | TFLite 模型（float32） |
 | `fall_detection_model.h` | C 標頭檔（ESP32 用） |
 | `scaler_params.npz` | 資料標準化參數 |
+| `metrics.json` | 測試結果（偵測率、誤報率） |
 
 ```bash
 # 2.5 訓練腳本會直接輸出 ESP32 標頭檔：
@@ -604,6 +612,18 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 
 ### 8.4 跌倒偵測準確度測試
 
+**SisFall 離線測試結果**（`ai_model/metrics.json`）：依受試者切分，測試用的 8 位受試者（3 位年輕人、5 位長者）沒有參與訓練。
+
+| 方法 | 跌倒偵測率 | 日常動作誤報率 |
+|------|-----------|---------------|
+| 只用閾值（`ENABLE_AI = 0`） | — | 23.1%（532 次中 123 次） |
+| 閾值 + AI（`ENABLE_AI = 1`，信心門檻 0.7） | 94.7%（225 次中 213 次） | 2.1%（532 次中 11 次） |
+
+- 漏掉的 12 次跌倒中，5 次撞擊未達 2.5g 觸發閾值，7 次被模型判為非跌倒
+- 這是 SisFall 感測器（ADXL345 + ITG3200）上的結果；換成 MPU6050 實際配戴時要另外實測，配戴時 MPU6050 的 Z 軸朝上、固定在腰部
+
+**實機測試**（安全環境下，跌倒動作請在床墊或厚軟墊上進行）：
+
 | 測試動作 | 預期結果 |
 |---------|---------|
 | 正常行走 | 不觸發跌倒警報 |
@@ -700,7 +720,7 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 
 | 可能原因 | 解決方式 |
 |---------|---------|
-| 僅使用合成資料訓練 | 收集真實跌倒與日常活動資料進行微調 |
+| 訓練資料（SisFall，ADXL345＋ITG3200）和 MPU6050 有差異 | 用實機收集的跌倒與日常動作資料微調 |
 | 閾值設定不當 | 調整 `TFLITE_CONFIDENCE_THRESHOLD`（預設 0.7），降低閾值提高召回率，提高閾值降低誤報率 |
 | 感測器安裝位置不一致 | 確保感測器配戴位置與訓練資料假設一致 |
 | 資料標準化參數未更新 | 重新訓練模型後，需更新 ESP32 韌體中的 `scaler_params` |

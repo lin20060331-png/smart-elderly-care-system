@@ -1,0 +1,30 @@
+{
+  "dataset": "SisFall (Sucerquia et al., 2017)",
+  "split": "by subject",
+  "confidence_threshold": 0.7,
+  "window_metrics": {
+    "accuracy": 0.9802371263504028,
+    "auc": 0.9954545497894287,
+    "loss": 0.06153981760144234
+  },
+  "system_metrics": {
+    "test_subjects": [
+      "SA05",
+      "SA07",
+      "SA14",
+      "SE04",
+      "SE05",
+      "SE08",
+      "SE11",
+      "SE14"
+    ],
+    "fall_trials": 225,
+    "fall_triggered": 220,
+    "fall_detected": 213,
+    "sensitivity": 0.9466666666666667,
+    "adl_trials": 532,
+    "adl_false_alarms": 11,
+    "false_alarm_rate": 0.020676691729323307,
+    "threshold_only_false_alarm_rate": 0.231203007518797
+  }
+}

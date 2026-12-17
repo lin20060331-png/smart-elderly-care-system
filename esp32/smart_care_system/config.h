@@ -20,6 +20,11 @@
 #define ENABLE_HEALTH   0   // MAX30102 心率血氧（需要 SparkFun MAX3010x 函式庫）
 #define ENABLE_GPS      0   // NEO-6M GPS 與電子圍欄（需要 TinyGPS++ 函式庫）
 
+// --- AI ---
+// 1：用 SisFall 訓練的模型確認跌倒（需要 fall_detection_model.h 與 TensorFlowLite_ESP32 函式庫）
+// 0：只用閾值（撞擊後接近靜止就判定跌倒），誤報較多，但不用裝 TFLite
+#define ENABLE_AI       0
+
 // --- 網路 ---
 // 關掉時，原本要上傳 Firebase / 發送 LINE 的內容會印在序列埠，方便先檢查資料
 #define ENABLE_WIFI     0   // WiFi 與 NTP 校時（下面兩項需要它）

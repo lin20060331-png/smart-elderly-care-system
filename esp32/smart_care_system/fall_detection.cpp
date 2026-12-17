@@ -21,8 +21,8 @@
 // fall_detection_model.h 由 ai_model/convert_to_header.py 產生，
 // 內含 fall_detection_model[]、fall_detection_model_len、
 // fall_detection_scaler_mean[]、fall_detection_scaler_std[]。
-// 找不到時停用 AI，不需安裝 TensorFlowLite_ESP32 也能編譯。
-#if defined(__has_include)
+// 找不到或 ENABLE_AI 為 0 時停用 AI，不需安裝 TensorFlowLite_ESP32 也能編譯。
+#if ENABLE_AI && defined(__has_include)
   #if __has_include("fall_detection_model.h")
     #define FALL_ML_ENABLED 1
   #endif

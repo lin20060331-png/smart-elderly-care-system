@@ -1,34 +1,44 @@
 """
-跌倒偵測模型訓練
+跌倒偵測模型訓練（SisFall 公開資料集）
 
-用模擬的 6 軸 IMU 資料訓練一個小型全連接網路，轉成 float32 TFLite，
+用 SisFall 的真人 6 軸 IMU 資料訓練一個小型全連接網路，轉成 float32 TFLite，
 最後輸出 ESP32 用的標頭檔 esp32/smart_care_system/fall_detection_model.h。
 
 輸入：50 Hz、1 秒的窗口，(ax, ay, az, gx, gy, gz) x 50 = 300 個特徵
       加速度 m/s²、角速度 度/秒，經 Z-score 標準化
 輸出：跌倒機率 0~1
+
+用法：
+  python train_fall_detection.py --data <SisFall 資料夾>
+  （或設定環境變數 SISFALL_DIR）
+
+訓練集與測試集依「受試者」切分，測試集的人完全沒出現在訓練資料裡。
 """
+
+import argparse
+import json
+import os
 
 import numpy as np
 import tensorflow as tf
 from tensorflow import keras
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
-import os
 
 # 用同一支轉換程式，陣列名稱才會跟韌體對得上
 from convert_to_header import convert_tflite_to_header
+from sisfall_dataset import build_dataset, WINDOW_SIZE
 
 SEED = 42
 np.random.seed(SEED)
 tf.random.set_seed(SEED)
 
 SAMPLE_RATE_HZ = 50       # 要跟 config.h 的 IMU_SAMPLE_RATE_HZ 一樣
-WINDOW_SIZE = 50          # 要跟 TFLITE_WINDOW_SIZE 一樣
 NUM_AXES = 6
 NUM_FEATURES = WINDOW_SIZE * NUM_AXES  # 300
-NUM_SAMPLES = 10000
-FALL_RATIO = 0.3
+CONFIDENCE_THRESHOLD = 0.7  # 要跟 config.h 的 TFLITE_CONFIDENCE_THRESHOLD 一樣
+TEST_SUBJECT_RATIO = 0.2
+VAL_SUBJECT_RATIO = 0.15
 EPOCHS = 50
 BATCH_SIZE = 64
 LEARNING_RATE = 0.001
@@ -42,155 +52,17 @@ SCALER_PATH = os.path.join(OUTPUT_DIR, "scaler_params.npz")
 HEADER_PATH = os.path.normpath(
     os.path.join(OUTPUT_DIR, "..", "esp32", "smart_care_system", "fall_detection_model.h")
 )
+METRICS_PATH = os.path.join(OUTPUT_DIR, "metrics.json")
 
 
-# ---- 模擬資料 ----
-
-def generate_normal_activity(num_samples):
-    """日常動作：靜止、走路、慢慢坐下、站著。重力主要在 az（約 9.8）。"""
-    data = []
-
-    for _ in range(num_samples):
-        activity = np.random.choice(["stationary", "walking", "sitting", "standing"])
-
-        if activity == "stationary":
-            ax = np.random.normal(0.0, 0.1, WINDOW_SIZE)
-            ay = np.random.normal(0.0, 0.1, WINDOW_SIZE)
-            az = np.random.normal(9.8, 0.1, WINDOW_SIZE)
-            gx = np.random.normal(0.0, 2.0, WINDOW_SIZE)
-            gy = np.random.normal(0.0, 2.0, WINDOW_SIZE)
-            gz = np.random.normal(0.0, 2.0, WINDOW_SIZE)
-
-        elif activity == "walking":
-            t = np.linspace(0, 2 * np.pi * 3, WINDOW_SIZE)  # 大約 3 步
-            step_freq = np.random.uniform(1.5, 2.5)
-            ax = np.random.normal(0.0, 0.3, WINDOW_SIZE) + 0.5 * np.sin(step_freq * t)
-            ay = np.random.normal(0.0, 0.3, WINDOW_SIZE) + 0.3 * np.sin(step_freq * t + np.pi / 4)
-            az = np.random.normal(9.8, 0.3, WINDOW_SIZE) + 0.8 * np.sin(2 * step_freq * t)
-            gx = np.random.normal(0.0, 5.0, WINDOW_SIZE) + 10 * np.sin(step_freq * t)
-            gy = np.random.normal(0.0, 5.0, WINDOW_SIZE)
-            gz = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-
-        elif activity == "sitting":
-            transition_start = np.random.randint(10, 30)
-            transition_len = np.random.randint(8, 15)
-            ax = np.random.normal(0.0, 0.15, WINDOW_SIZE)
-            ay = np.random.normal(0.0, 0.15, WINDOW_SIZE)
-            az = np.random.normal(9.8, 0.15, WINDOW_SIZE)
-            # 坐下那一段 az 會短暫變小
-            az[transition_start:transition_start + transition_len] -= np.linspace(0, 1.5, transition_len)
-            gx = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-            gy = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-            gz = np.random.normal(0.0, 2.0, WINDOW_SIZE)
-
-        else:  # standing，比靜止多一點晃動
-            ax = np.random.normal(0.0, 0.2, WINDOW_SIZE)
-            ay = np.random.normal(0.0, 0.2, WINDOW_SIZE)
-            az = np.random.normal(9.8, 0.2, WINDOW_SIZE)
-            gx = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-            gy = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-            gz = np.random.normal(0.0, 2.0, WINDOW_SIZE)
-
-        sample = np.column_stack([ax, ay, az, gx, gy, gz]).flatten()
-        data.append(sample)
-
-    return np.array(data)
-
-
-def generate_fall_data(num_samples):
-    """
-    跌倒分三段：
-    失重（加速度接近 0）-> 撞擊（> 3g，角速度很大）-> 躺著不動（重力換到別的軸）
-    """
-    data = []
-
-    for _ in range(num_samples):
-        fall_start = np.random.randint(10, 30)
-        # 失重 5~11 個樣本，50 Hz 下大約 0.1~0.22 秒
-        freefall_len = np.random.randint(5, 12)
-        impact_len = np.random.randint(3, 8)
-        impact_start = fall_start + freefall_len
-
-        # 先填一般站立的資料
-        ax = np.random.normal(0.0, 0.2, WINDOW_SIZE)
-        ay = np.random.normal(0.0, 0.2, WINDOW_SIZE)
-        az = np.random.normal(9.8, 0.2, WINDOW_SIZE)
-        gx = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-        gy = np.random.normal(0.0, 3.0, WINDOW_SIZE)
-        gz = np.random.normal(0.0, 2.0, WINDOW_SIZE)
-
-        # 失重
-        if fall_start + freefall_len <= WINDOW_SIZE:
-            az[fall_start:fall_start + freefall_len] = np.random.normal(0.5, 0.3, freefall_len)
-            ax[fall_start:fall_start + freefall_len] = np.random.normal(0.0, 0.5, freefall_len)
-            ay[fall_start:fall_start + freefall_len] = np.random.normal(0.0, 0.5, freefall_len)
-            gx[fall_start:fall_start + freefall_len] = np.random.normal(0, 50, freefall_len)
-            gy[fall_start:fall_start + freefall_len] = np.random.normal(0, 50, freefall_len)
-
-        # 撞擊
-        if impact_start + impact_len <= WINDOW_SIZE:
-            impact_magnitude = np.random.uniform(25, 60)
-            az[impact_start:impact_start + impact_len] = np.random.normal(
-                impact_magnitude, 5, impact_len
-            )
-            ax[impact_start:impact_start + impact_len] = np.random.normal(
-                np.random.uniform(-15, 15), 3, impact_len
-            )
-            ay[impact_start:impact_start + impact_len] = np.random.normal(
-                np.random.uniform(-15, 15), 3, impact_len
-            )
-            gx[impact_start:impact_start + impact_len] = np.random.normal(0, 100, impact_len)
-            gy[impact_start:impact_start + impact_len] = np.random.normal(0, 100, impact_len)
-            gz[impact_start:impact_start + impact_len] = np.random.normal(0, 80, impact_len)
-
-        # 倒地後：側躺 / 仰躺 / 趴著，重力落在不同軸
-        post_fall = impact_start + impact_len
-        if post_fall < WINDOW_SIZE:
-            fall_orientation = np.random.choice(["side", "back", "face"])
-            remaining = WINDOW_SIZE - post_fall
-            if fall_orientation == "side":
-                ax[post_fall:] = np.random.normal(9.5, 0.3, remaining)
-                ay[post_fall:] = np.random.normal(0.0, 0.3, remaining)
-                az[post_fall:] = np.random.normal(0.5, 0.3, remaining)
-            elif fall_orientation == "back":
-                ax[post_fall:] = np.random.normal(0.0, 0.3, remaining)
-                ay[post_fall:] = np.random.normal(9.5, 0.3, remaining)
-                az[post_fall:] = np.random.normal(0.5, 0.3, remaining)
-            else:
-                ax[post_fall:] = np.random.normal(0.0, 0.3, remaining)
-                ay[post_fall:] = np.random.normal(-9.5, 0.3, remaining)
-                az[post_fall:] = np.random.normal(0.5, 0.3, remaining)
-            gx[post_fall:] = np.random.normal(0, 2.0, remaining)
-            gy[post_fall:] = np.random.normal(0, 2.0, remaining)
-            gz[post_fall:] = np.random.normal(0, 2.0, remaining)
-
-        sample = np.column_stack([ax, ay, az, gx, gy, gz]).flatten()
-        data.append(sample)
-
-    return np.array(data)
-
-
-def generate_dataset():
-    """回傳 X (num_samples, 300) 和 y（0=正常，1=跌倒），已打亂順序。"""
-    num_fall = int(NUM_SAMPLES * FALL_RATIO)
-    num_normal = NUM_SAMPLES - num_fall
-
-    print(f"生成合成數據集...")
-    print(f"  正常活動樣本數：{num_normal}")
-    print(f"  跌倒事件樣本數：{num_fall}")
-
-    normal_data = generate_normal_activity(num_normal)
-    fall_data = generate_fall_data(num_fall)
-
-    X = np.vstack([normal_data, fall_data])
-    y = np.concatenate([np.zeros(num_normal), np.ones(num_fall)])
-
-    shuffle_idx = np.random.permutation(len(X))
-    X = X[shuffle_idx]
-    y = y[shuffle_idx]
-
-    print(f"  數據集形狀：X={X.shape}, y={y.shape}")
-    return X, y
+def split_by_subject(groups):
+    """依受試者切 train / val / test，回傳三組索引。"""
+    idx = np.arange(len(groups))
+    outer = GroupShuffleSplit(n_splits=1, test_size=TEST_SUBJECT_RATIO, random_state=SEED)
+    train_val, test = next(outer.split(idx, groups=groups))
+    inner = GroupShuffleSplit(n_splits=1, test_size=VAL_SUBJECT_RATIO, random_state=SEED)
+    tr, va = next(inner.split(train_val, groups=groups[train_val]))
+    return train_val[tr], train_val[va], test
 
 
 # ---- 前處理 ----
@@ -244,7 +116,7 @@ def build_model():
     return model
 
 
-def train_model(model, X_train, y_train, X_val, y_val):
+def train_model(model, X_train, y_train, X_val, y_val, class_weight=None):
     callbacks = [
         # val_auc 連續 8 個 epoch 沒進步就停
         keras.callbacks.EarlyStopping(
@@ -269,6 +141,7 @@ def train_model(model, X_train, y_train, X_val, y_val):
         validation_data=(X_val, y_val),
         epochs=EPOCHS,
         batch_size=BATCH_SIZE,
+        class_weight=class_weight,
         callbacks=callbacks,
         verbose=1,
     )
@@ -378,30 +251,96 @@ def export_c_header():
     convert_tflite_to_header(TFLITE_PATH, HEADER_PATH, SCALER_PATH)
 
 
+def evaluate_system(probs, test_idx, ds):
+    """
+    以「一次試驗（一個 SisFall 檔）」為單位，模擬整個裝置的行為：
+      - 跌倒試驗：有觸發且模型信心 >= 門檻 → 偵測成功
+      - 日常動作試驗：任何一次觸發的信心 >= 門檻 → 誤報
+    同時列出「只用閾值、不用模型」的誤報率當對照。
+    """
+    test_subjects = set(ds["groups"][test_idx])
+    trial_max = {}
+    for p, t in zip(probs, ds["trial"][test_idx]):
+        trial_max[t] = max(trial_max.get(t, 0.0), float(p))
+
+    fall_trials = [t for t, (s, _, f) in enumerate(ds["trials"]) if f and s in test_subjects]
+    adl_trials = [t for t, (s, _, f) in enumerate(ds["trials"]) if not f and s in test_subjects]
+
+    fall_triggered = sum(1 for t in fall_trials if t in trial_max)
+    fall_detected = sum(1 for t in fall_trials if trial_max.get(t, 0.0) >= CONFIDENCE_THRESHOLD)
+    adl_triggered = sum(1 for t in adl_trials if t in trial_max)
+    adl_false_alarm = sum(1 for t in adl_trials if trial_max.get(t, 0.0) >= CONFIDENCE_THRESHOLD)
+
+    result = {
+        "test_subjects": sorted(test_subjects),
+        "fall_trials": len(fall_trials),
+        "fall_triggered": fall_triggered,
+        "fall_detected": fall_detected,
+        "sensitivity": fall_detected / max(1, len(fall_trials)),
+        "adl_trials": len(adl_trials),
+        "adl_false_alarms": adl_false_alarm,
+        "false_alarm_rate": adl_false_alarm / max(1, len(adl_trials)),
+        "threshold_only_false_alarm_rate": adl_triggered / max(1, len(adl_trials)),
+    }
+
+    print("\n[系統層級評估（測試受試者，信心門檻 %.1f）]" % CONFIDENCE_THRESHOLD)
+    print(f"  測試受試者：{', '.join(result['test_subjects'])}")
+    print(f"  跌倒偵測率：{fall_detected}/{len(fall_trials)} = {result['sensitivity']:.1%}"
+          f"（其中 {len(fall_trials) - fall_triggered} 次未達觸發閾值）")
+    print(f"  日常動作誤報：{adl_false_alarm}/{len(adl_trials)} = {result['false_alarm_rate']:.1%}")
+    print(f"  對照：只用閾值的誤報率 {result['threshold_only_false_alarm_rate']:.1%}")
+    return result
+
+
 def main():
-    print("跌倒偵測模型訓練")
+    parser = argparse.ArgumentParser(description="用 SisFall 訓練跌倒偵測模型")
+    parser.add_argument("--data", default=os.environ.get("SISFALL_DIR"),
+                        help="SisFall 資料夾（含 SA01、SE01… 子資料夾）")
+    args = parser.parse_args()
+    if not args.data:
+        parser.error("請用 --data 或環境變數 SISFALL_DIR 指定 SisFall 資料夾")
 
-    X, y = generate_dataset()
+    print("跌倒偵測模型訓練（SisFall）")
+    print(f"讀取資料：{args.data}")
+    ds = build_dataset(args.data)
+    X, y, groups = ds["X"], ds["y"], ds["groups"]
+    print(f"  試驗數：{len(ds['trials'])}，觸發窗口：{len(X)}（跌倒 {int(y.sum())}）")
 
-    # 切成 train / val / test，0.176 * 0.85 ≈ 0.15，所以大約是 70 / 15 / 15
-    X_train_val, X_test, y_train_val, y_test = train_test_split(
-        X, y, test_size=0.15, random_state=SEED, stratify=y
-    )
-    X_train, X_val, y_train, y_val = train_test_split(
-        X_train_val, y_train_val, test_size=0.176, random_state=SEED, stratify=y_train_val
-    )
+    train_idx, val_idx, test_idx = split_by_subject(groups)
+    X_train, y_train = X[train_idx], y[train_idx]
+    X_val, y_val = X[val_idx], y[val_idx]
+    X_test, y_test = X[test_idx], y[test_idx]
 
-    print(f"\n數據集切分：")
-    print(f"  訓練集：{X_train.shape[0]} 筆 (跌倒 {int(y_train.sum())} 筆)")
-    print(f"  驗證集：{X_val.shape[0]} 筆 (跌倒 {int(y_val.sum())} 筆)")
-    print(f"  測試集：{X_test.shape[0]} 筆 (跌倒 {int(y_test.sum())} 筆)")
+    print(f"\n數據集切分（依受試者）：")
+    for name, ids, yy in (("訓練集", train_idx, y_train), ("驗證集", val_idx, y_val),
+                          ("測試集", test_idx, y_test)):
+        print(f"  {name}：{len(ids)} 筆 (跌倒 {int(yy.sum())} 筆，"
+              f"{len(set(groups[ids]))} 位受試者)")
 
     X_train, X_test, scaler = preprocess_data(X_train, X_test)
     X_val = scaler.transform(X_val)
 
+    # 跌倒窗口比日常動作少，用 class weight 平衡
+    pos = max(1.0, float(y_train.sum()))
+    neg = max(1.0, float(len(y_train) - y_train.sum()))
+    class_weight = {0: 1.0, 1: neg / pos}
+
     model = build_model()
-    history = train_model(model, X_train, y_train, X_val, y_val)
-    evaluate_model(model, X_test, y_test)
+    train_model(model, X_train, y_train, X_val, y_val, class_weight)
+    window_metrics = evaluate_model(model, X_test, y_test)
+
+    probs = model.predict(X_test, verbose=0).flatten()
+    system_metrics = evaluate_system(probs, test_idx, ds)
+
+    with open(METRICS_PATH, "w", encoding="utf-8") as f:
+        json.dump({
+            "dataset": "SisFall (Sucerquia et al., 2017)",
+            "split": "by subject",
+            "confidence_threshold": CONFIDENCE_THRESHOLD,
+            "window_metrics": {k: float(v) for k, v in window_metrics.items()},
+            "system_metrics": system_metrics,
+        }, f, ensure_ascii=False, indent=2)
+    print(f"評估結果已儲存至：{METRICS_PATH}")
 
     tflite_model = convert_to_tflite(model)
     verify_tflite_model(tflite_model, model, X_test)

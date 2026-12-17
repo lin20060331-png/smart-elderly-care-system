@@ -12,6 +12,36 @@
 - 架構：全連接神經網路 (Dense 64 → 32 → 16 → 1)
 - 格式：float32 TFLite（約 90 KB）。**不使用 float16 或動態範圍量化**，因為 TFLite Micro 不支援這些運算子
 
+## 訓練資料：SisFall
+
+公開資料集 SisFall（Sucerquia, López & Vargas-Bonilla, *Sensors*, 2017）：
+
+- 38 位受試者：23 位年輕人（SA01–SA23）、15 位 60 歲以上長者（SE01–SE15）
+- 15 種跌倒（F01–F15）、19 種日常動作（D01–D19），共 4505 筆試驗
+- 裝置綁在腰上，200 Hz，加速度計 ADXL345（±16g）、陀螺儀 ITG3200（±2000°/s）
+
+`sisfall_dataset.py` 的前處理，讓資料和 ESP32 看到的一樣：
+
+1. 原始值換成 m/s²、°/s，再把座標軸轉成「裝置直立時 az ≈ +1g」（和 MPU6050 Z 軸朝上配戴一致）
+2. 200 Hz 每 4 筆平均，降到 50 Hz
+3. 照韌體的觸發方式切窗：合成加速度 > 2.5g 或角速度 > 300°/s 時觸發，再收 25 筆，取最後 50 筆
+4. 跌倒試驗取最大衝擊前 1 秒內的第一次觸發當正樣本（沒觸發就跳過），日常動作試驗的每次觸發都當負樣本
+
+切分依受試者（`GroupShuffleSplit`），同一個人的資料只會出現在訓練、驗證、測試其中一組，避免模型「認得人」而高估成效。
+
+## 測試結果
+
+測試受試者：SA05、SA07、SA14、SE04、SE05、SE08、SE11、SE14（訓練時沒看過）。完整數字見 `metrics.json`。
+
+| 方法 | 跌倒偵測率 | 日常動作誤報率 |
+|------|-----------|---------------|
+| 只用閾值 | — | 23.1%（123/532） |
+| 閾值 + AI（信心門檻 0.7） | 94.7%（213/225） | 2.1%（11/532） |
+
+窗口層級：準確率 98.0%、AUC 0.995、Precision 0.915、Recall 0.977。
+
+限制：結果來自 SisFall 的感測器與單次切分，換成 MPU6050 實際配戴的成效需要實機測試。
+
 ## 環境建置
 
 需使用 Python 3.9 ~ 3.12（TensorFlow 2.15 ~ 2.19 的支援範圍）。
@@ -24,7 +54,7 @@ pip install -r requirements.txt
 
 ```bash
 cd ai_model
-python train_fall_detection.py
+python train_fall_detection.py --data /path/to/SisFall_dataset
 ```
 
 訓練完成後會產生以下檔案：
@@ -74,9 +104,9 @@ python convert_to_header.py fall_detection.tflite ../esp32/smart_care_system/fal
 
 1. 執行訓練腳本（或 `convert_to_header.py`），確認 `esp32/smart_care_system/fall_detection_model.h` 已產生
 2. 以 Arduino IDE 開啟 `esp32/smart_care_system/smart_care_system.ino` 並安裝 `TensorFlowLite_ESP32` 函式庫
-3. 編譯上傳即可。`fall_detection.cpp` 透過 `#if __has_include("fall_detection_model.h")` 自動啟用 AI 模型：
-   - 找到標頭檔：啟用「閾值篩選 + AI 確認」兩階段偵測
-   - 找不到標頭檔：AI 功能停用（序列埠會顯示提示），自動退回純閾值偵測，仍可正常編譯
+3. 把 `config.h` 的 `ENABLE_AI` 改成 1，編譯上傳。`fall_detection.cpp` 只有在 `ENABLE_AI` 為 1 且找得到 `fall_detection_model.h` 時才啟用 AI：
+   - 啟用：「閾值篩選 + AI 確認」兩階段偵測，序列埠開機會顯示「閾值 + AI 模型」
+   - 未啟用：退回純閾值偵測，不用安裝 TensorFlowLite_ESP32 也能編譯
 4. 韌體端的前處理（已實作於 `fall_detection.cpp`）：
    - 以 50 Hz 讀取 MPU6050，存入 50 筆的環形緩衝區
    - 加速度由 g 轉為 m/s²（乘以 9.80665），角速度維持 度/秒
@@ -102,6 +132,6 @@ python convert_to_header.py fall_detection.tflite ../esp32/smart_care_system/fal
 
 ## 注意事項
 
-- 訓練資料由 `train_fall_detection.py` 的 `generate_normal_activity()`、`generate_fall_data()` 產生（模擬的日常活動與跌倒波形）
+- 訓練資料來自 SisFall（見上方「訓練資料」）
 - 若修改 `WINDOW_SIZE`、`NUM_AXES` 或取樣率，必須同步修改 ESP32 `config.h` 的 `TFLITE_WINDOW_SIZE`、`TFLITE_NUM_AXES`、`IMU_SAMPLE_RATE_HZ`（韌體編譯時會以 `static_assert` 檢查窗口設定是否一致）
 - 韌體在加速度或角速度超過閾值後，會再收集約 0.5 秒資料才推論，讓衝擊落在窗口中段，與訓練資料分布一致

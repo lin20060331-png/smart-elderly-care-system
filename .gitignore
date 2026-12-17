@@ -27,6 +27,7 @@ venv/
 ai_model/fall_detection_model/
 ai_model/*.tflite
 ai_model/*.npz
+ai_model/*.keras
 
 # ---- Arduino / ESP32 build output ----
 esp32/**/build/
