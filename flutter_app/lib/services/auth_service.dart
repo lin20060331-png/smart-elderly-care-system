@@ -1,13 +1,13 @@
-/// 驗證服務 - Firebase 匿名登入並註冊照護者文件
+/// 匿名登入、註冊照護者文件，並用配對碼綁定長者
 library;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import '../config/app_config.dart';
 import 'firebase_service.dart';
 
 class AuthService {
-  // 單例模式
   static final AuthService _instance = AuthService._internal();
   factory AuthService() => _instance;
   AuthService._internal();
@@ -17,9 +17,11 @@ class AuthService {
   /// 目前照護者的 uid（尚未登入時為 null）
   String? get uid => _auth.currentUser?.uid;
 
-  /// 確保已登入：若尚未登入則以匿名方式登入，
-  /// 並寫入 caregivers/{uid} = { elderIds: [ELDER_ID], updatedAt }。
-  /// 回傳 uid；失敗時回傳 null（例如 Firebase 主控台未啟用匿名登入）。
+  /// 綁定結果：null 表示已綁定 ELDER_ID，否則是失敗原因（顯示在設定頁）
+  String? bindError;
+
+  /// 匿名登入、寫入 caregivers/{uid}，還沒綁定 ELDER_ID 的話用配對碼申請。
+  /// 回傳 null 表示成功，否則回傳失敗原因。
   Future<String?> signInAndRegister() async {
     try {
       var user = _auth.currentUser;
@@ -27,13 +29,27 @@ class AuthService {
         final credential = await _auth.signInAnonymously();
         user = credential.user;
       }
-      if (user == null) return null;
+      if (user == null) {
+        bindError = '登入失敗';
+        return bindError;
+      }
 
-      await FirebaseService().upsertCaregiver(user.uid);
-      return user.uid;
+      final service = FirebaseService();
+      await service.upsertCaregiver(user.uid);
+
+      if (await service.isBoundTo(user.uid, AppConfig.ELDER_ID)) {
+        bindError = null;
+      } else {
+        bindError = await service.requestBinding(
+          user.uid,
+          AppConfig.ELDER_ID,
+          AppConfig.ELDER_PAIRING_CODE,
+        );
+      }
     } catch (e) {
-      debugPrint('匿名登入或註冊照護者失敗: $e');
-      return null;
+      debugPrint('登入或綁定長者失敗: $e');
+      bindError = '登入或綁定失敗：$e';
     }
+    return bindError;
   }
 }

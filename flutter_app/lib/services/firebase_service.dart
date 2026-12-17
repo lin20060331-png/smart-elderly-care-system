@@ -1,5 +1,7 @@
-/// Firebase 服務層 - 封裝 Firestore 讀寫操作與即時監聽
+/// Firestore 讀寫與即時監聽
 library;
+
+import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../config/app_config.dart';
@@ -8,19 +10,16 @@ import '../models/user_data.dart';
 class FirebaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  // ==================== 單例模式 ====================
   static final FirebaseService _instance = FirebaseService._internal();
   factory FirebaseService() => _instance;
   FirebaseService._internal();
 
-  // ==================== 照護者（caregivers/{authUid}） ====================
+  // 照護者（caregivers/{authUid}）
 
-  /// 建立或更新照護者文件：
-  /// caregivers/{uid} = { elderIds: [ELDER_ID], fcmToken, updatedAt }
-  /// Cloud Functions 依此找出要推播的照護者裝置。
+  /// 建立或更新照護者文件 caregivers/{uid} 的 fcmToken、updatedAt。
+  /// elderIds 只能由 Cloud Functions 在配對碼驗證通過後寫入。
   Future<void> upsertCaregiver(String uid, {String? fcmToken}) async {
     final data = <String, dynamic>{
-      'elderIds': [AppConfig.ELDER_ID],
       'updatedAt': FieldValue.serverTimestamp(),
     };
     if (fcmToken != null) {
@@ -32,7 +31,61 @@ class FirebaseService {
         .set(data, SetOptions(merge: true));
   }
 
-  // ==================== 長者基本資料（users/{elderId}） ====================
+  /// 照護者是否已綁定這位長者
+  Future<bool> isBoundTo(String uid, String elderId) async {
+    final doc =
+        await _db.collection(AppConfig.COLLECTION_CAREGIVERS).doc(uid).get();
+    final ids = doc.data()?['elderIds'];
+    return ids is List && ids.contains(elderId);
+  }
+
+  /// 用配對碼申請綁定長者：建立 bindRequests/{uid}，等 Cloud Functions 處理。
+  /// 成功回傳 null，失敗回傳原因。
+  Future<String?> requestBinding(
+    String uid,
+    String elderId,
+    String pairingCode, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final reqRef = _db.collection(AppConfig.COLLECTION_BIND_REQUESTS).doc(uid);
+    final cgRef = _db.collection(AppConfig.COLLECTION_CAREGIVERS).doc(uid);
+
+    // 上一次被拒絕的申請要先刪掉，Cloud Functions 只在建立時處理
+    await reqRef.delete();
+    await reqRef.set({
+      'elderId': elderId,
+      'pairingCode': pairingCode,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    final completer = Completer<String?>();
+    final cgSub = cgRef.snapshots().listen((snap) {
+      final ids = snap.data()?['elderIds'];
+      if (ids is List && ids.contains(elderId) && !completer.isCompleted) {
+        completer.complete(null);
+      }
+    }, onError: (_) {});
+    final reqSub = reqRef.snapshots().listen((snap) {
+      final data = snap.data();
+      if (data != null &&
+          data['status'] == 'rejected' &&
+          !completer.isCompleted) {
+        completer.complete((data['reason'] as String?) ?? '綁定失敗');
+      }
+    }, onError: (_) {});
+
+    try {
+      return await completer.future.timeout(
+        timeout,
+        onTimeout: () => '綁定逾時，請確認網路連線與 Cloud Functions 已部署',
+      );
+    } finally {
+      await cgSub.cancel();
+      await reqSub.cancel();
+    }
+  }
+
+  // 長者基本資料（users/{elderId}）
   // 文件 ID 即長者 ID；安全規則僅允許負責此長者的照護者讀寫。
 
   /// 建立或更新長者基本資料（user.uid 為長者 ID）
@@ -61,10 +114,9 @@ class FirebaseService {
     }
   }
 
-  // ==================== 健康資料操作（唯讀） ====================
+  // 健康資料（唯讀）
   // health_records 僅由 Cloud Functions 寫入，App 只能讀取（見 firestore.rules）。
 
-  /// 即時監聽最新健康資料
   Stream<HealthData?> streamLatestHealthData(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_HEALTH)
@@ -100,7 +152,7 @@ class FirebaseService {
     }
   }
 
-  // ==================== 位置資料操作（唯讀） ====================
+  // 位置（唯讀）
   // locations 僅由 Cloud Functions 寫入，App 只能讀取。
 
   /// 即時監聽長者最新位置（由 ESP32 GPS → Cloud Functions 寫入 locations）
@@ -117,7 +169,6 @@ class FirebaseService {
         });
   }
 
-  /// 取得位置軌跡歷史
   Future<List<LocationData>> getLocationHistory(
     String userId, {
     required DateTime startDate,
@@ -139,10 +190,9 @@ class FirebaseService {
     }
   }
 
-  // ==================== 地理圍欄操作 ====================
+  // 地理圍欄
   // 圍欄由 App 寫入；越界判斷由 Cloud Functions 依 ESP32 GPS 位置執行。
 
-  /// 儲存地理圍欄
   Future<void> saveGeofence(GeofenceData geofence) async {
     try {
       await _db
@@ -154,7 +204,6 @@ class FirebaseService {
     }
   }
 
-  /// 監聽所有圍欄
   Stream<List<GeofenceData>> streamGeofences(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_GEOFENCES)
@@ -164,7 +213,6 @@ class FirebaseService {
             snapshot.docs.map((d) => GeofenceData.fromFirestore(d)).toList());
   }
 
-  /// 刪除地理圍欄
   Future<void> deleteGeofence(String geofenceId) async {
     try {
       await _db
@@ -176,7 +224,6 @@ class FirebaseService {
     }
   }
 
-  /// 更新圍欄啟用狀態
   Future<void> toggleGeofence(String geofenceId, bool isActive) async {
     try {
       await _db
@@ -188,9 +235,8 @@ class FirebaseService {
     }
   }
 
-  // ==================== 提醒操作 ====================
+  // 提醒
 
-  /// 儲存提醒
   Future<void> saveReminder(Reminder reminder) async {
     try {
       await _db
@@ -202,7 +248,6 @@ class FirebaseService {
     }
   }
 
-  /// 即時監聽提醒清單
   Stream<List<Reminder>> streamReminders(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_REMINDERS)
@@ -213,7 +258,6 @@ class FirebaseService {
             snapshot.docs.map((d) => Reminder.fromFirestore(d)).toList());
   }
 
-  /// 標記提醒完成
   Future<void> completeReminder(String reminderId) async {
     try {
       await _db
@@ -225,7 +269,6 @@ class FirebaseService {
     }
   }
 
-  /// 刪除提醒
   Future<void> deleteReminder(String reminderId) async {
     try {
       await _db
@@ -237,7 +280,7 @@ class FirebaseService {
     }
   }
 
-  // ==================== 警報操作 ====================
+  // 警報
 
   /// 建立警報紀錄（例如照護者手動建立的緊急求助紀錄）
   Future<void> createAlert(AlertRecord alert) async {
@@ -251,7 +294,6 @@ class FirebaseService {
     }
   }
 
-  /// 即時監聽警報清單
   Stream<List<AlertRecord>> streamAlerts(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_ALERTS)
@@ -263,7 +305,6 @@ class FirebaseService {
             snapshot.docs.map((d) => AlertRecord.fromFirestore(d)).toList());
   }
 
-  /// 標記警報已讀
   Future<void> markAlertRead(String alertId) async {
     try {
       await _db
@@ -275,7 +316,6 @@ class FirebaseService {
     }
   }
 
-  /// 標記警報已處理
   Future<void> resolveAlert(String alertId) async {
     try {
       await _db
@@ -287,7 +327,6 @@ class FirebaseService {
     }
   }
 
-  /// 監聽未讀警報數
   Stream<int> streamUnreadAlertCount(String userId) {
     return _db
         .collection(AppConfig.COLLECTION_ALERTS)

@@ -7,6 +7,9 @@
  *   /users/{elderId}/healthData/{push}  push  健康數據（僅在量測有效時）
  *   /users/{elderId}/location           set   最新定位（僅在 GPS 定位有效時）
  *   /users/{elderId}/fallEvents/{push}  push  跌倒事件
+ *   /users/{elderId}/device             set   配對碼與韌體版本（開機連上 Firebase 後寫一次）
+ * 讀取：
+ *   /users/{elderId}/geofences          App 設定的圍欄（由 Cloud Functions 從 Firestore 同步）
  * timestamp 為 Unix 毫秒；時間未同步（傳入 0）時省略此欄位，由 Cloud Functions 補上
  */
 
@@ -16,6 +19,7 @@
 #include <Arduino.h>
 #include "gps_module.h"
 #include "health_monitor.h"
+#include "geofence.h"
 
 // Firebase 連線狀態
 enum FirebaseStatus {
@@ -44,6 +48,13 @@ FirebaseStatus firebaseSendFallEvent(
   float confidence,
   uint64_t timestampMs
 );
+
+// 把配對碼寫到 /users/{elderId}/device，照護者在 App 綁定時由 Cloud Functions 比對
+FirebaseStatus firebaseRegisterDevice();
+
+// 下載 App 設定的圍欄（/users/{elderId}/geofences）。
+// 成功回傳圍欄數量（0 = 沒有啟用中的圍欄），失敗回傳 -1
+int firebaseFetchGeofences(GeofenceZone *zones, int maxZones);
 
 // 取得狀態描述字串
 String firebaseStatusToString(FirebaseStatus status);

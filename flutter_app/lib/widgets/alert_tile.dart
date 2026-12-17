@@ -1,4 +1,4 @@
-/// 警報列表項目元件 - 顯示單則警報資訊
+/// 警報列表的單一項目
 library;
 
 import 'package:flutter/material.dart';
@@ -35,7 +35,6 @@ class AlertTile extends StatelessWidget {
     }
   }
 
-  /// 依嚴重程度回傳顏色
   Color _getSeverityColor() {
     switch (alert.severity) {
       case AlertSeverity.critical:
@@ -49,7 +48,6 @@ class AlertTile extends StatelessWidget {
     }
   }
 
-  /// 警報類型中文名稱
   String _getAlertTypeName() {
     switch (alert.type) {
       case AlertType.fall:
@@ -152,7 +150,6 @@ class AlertTile extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    // 標題
                     Text(
                       alert.title,
                       style: theme.textTheme.titleSmall?.copyWith(
@@ -161,7 +158,6 @@ class AlertTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    // 訊息內容
                     Text(
                       alert.message,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -171,7 +167,6 @@ class AlertTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
-                    // 時間
                     Text(
                       timeFormat.format(alert.createdAt),
                       style: theme.textTheme.bodySmall?.copyWith(

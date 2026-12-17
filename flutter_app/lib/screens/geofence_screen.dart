@@ -1,7 +1,7 @@
-/// 地理圍欄管理頁面 - 新增、編輯、刪除安全區域
+/// 電子圍欄管理頁（新增、編輯、刪除）
 ///
-/// 圍欄只寫入 Firestore `geofences`；越界判斷由 Cloud Functions
-/// 依 ESP32 回傳的長者 GPS 位置執行，並僅在「圍欄內 → 圍欄外」時發出警報。
+/// 這裡只寫 Firestore `geofences`，越界判斷在 Cloud Functions，
+/// 用 ESP32 回傳的 GPS 位置比對，從圍欄內走到圍欄外才會發警報。
 library;
 
 import 'package:flutter/material.dart';
@@ -89,7 +89,6 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     );
   }
 
-  /// 圍欄列表項
   Widget _buildGeofenceTile(GeofenceData fence) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -236,7 +235,6 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     _showGeofenceForm(context, null);
   }
 
-  /// 編輯圍欄
   void _showEditGeofenceSheet(BuildContext context, GeofenceData fence) {
     _showGeofenceForm(context, fence);
   }
@@ -402,7 +400,6 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     );
   }
 
-  /// 儲存圍欄資料
   Future<void> _saveGeofence({
     required BuildContext context,
     GeofenceData? existing,
@@ -458,7 +455,6 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
     }
   }
 
-  /// 刪除確認對話框
   void _confirmDelete(BuildContext context, GeofenceData fence) {
     showDialog(
       context: context,

@@ -1,4 +1,4 @@
-/// 地圖頁面 - 顯示長者最新位置（ESP32 GPS）、安全圍欄與今日軌跡
+/// 地圖頁：長者最新位置（ESP32 GPS）、圍欄和今日軌跡
 library;
 
 import 'dart:async';
@@ -43,9 +43,7 @@ class _MapScreenState extends State<MapScreen> {
     _initMap();
   }
 
-  /// 初始化地圖資料
   void _initMap() {
-    // 監聽長者最新位置
     _locationSubscription = _firebaseService
         .streamLatestLocation(AppConfig.ELDER_ID)
         .listen((location) {
@@ -95,7 +93,6 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  /// 繪製地理圍欄
   void _drawGeofences(List<GeofenceData> geofences) {
     setState(() {
       _circles.clear();

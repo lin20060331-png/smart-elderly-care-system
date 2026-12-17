@@ -5,7 +5,7 @@
  *
  * 取樣方式：
  *   - 感測器內部 100Hz 取樣、4 次平均 → 有效取樣率 25Hz（與 spo2_algorithm 的 FreqS 一致）
- *   - healthMonitorUpdate() 每次 loop() 呼叫，以非阻塞方式讀出 FIFO 中所有新樣本
+ *   - healthMonitorUpdate() 由 sensorTask 以 50 Hz 呼叫，以非阻塞方式讀出 FIFO 中所有新樣本
  *   - 每個樣本都送入 checkForBeat() 計算心率
  *   - SpO2 使用 100 筆（4 秒）滑動窗口，每收集 25 筆新樣本（1 秒）重新計算一次
  *   - 沒有有效量測時回報 0 / 無效，絕不使用預設值
@@ -22,7 +22,7 @@
 static MAX30105 maxSensor;
 static bool sensorReady = false;
 
-// ==================== 心率（checkForBeat） ====================
+// 心率（checkForBeat）
 #define RATE_BUFFER_SIZE 4
 static uint8_t rateBuffer[RATE_BUFFER_SIZE];
 static uint8_t rateIndex = 0;
@@ -31,7 +31,7 @@ static int beatAvg = 0;                 // 平均心率（bpm）
 static unsigned long lastBeatMs = 0;    // 上次心跳偵測的時間
 static unsigned long lastValidHrMs = 0; // 上次得到有效心率的時間
 
-// ==================== SpO2（Maxim 演算法） ====================
+// SpO2（Maxim 演算法）
 #define SPO2_BUFFER_LEN 100             // 4 秒 @25Hz（演算法 BUFFER_SIZE 上限）
 #define SPO2_STEP_SAMPLES 25            // 每 25 筆新樣本重新計算一次
 static uint32_t irBuffer[SPO2_BUFFER_LEN];
@@ -57,9 +57,15 @@ static void resetMeasurements() {
   lastValidSpo2Ms = 0;
 }
 
+// 樣本時間軸：FIFO 的資料常常是一批一起讀出來，不能用讀取當下的 millis() 算心跳間隔，
+// 改成每個樣本固定加 HEALTH_SAMPLE_PERIOD_MS（25 Hz = 40 ms）
+static unsigned long sampleClockMs = 0;
+
 // 處理一個樣本（紅光、紅外線）
 static void processSample(uint32_t red, uint32_t ir) {
-  unsigned long now = millis();
+  sampleClockMs += HEALTH_SAMPLE_PERIOD_MS;
+  unsigned long sampleMs = sampleClockMs; // 用來算心跳間隔
+  unsigned long now = millis();           // 用來判斷資料是否過期
 
   // 紅外線值太低表示沒有手指 / 未配戴
   if (ir < HEALTH_FINGER_IR_THRESHOLD) {
@@ -72,10 +78,10 @@ static void processSample(uint32_t red, uint32_t ir) {
   }
   fingerPresent = true;
 
-  // ===== 心率：波峰偵測 =====
+  // 心率：波峰偵測
   if (checkForBeat((long)ir)) {
     if (lastBeatMs > 0) {
-      unsigned long delta = now - lastBeatMs;
+      unsigned long delta = sampleMs - lastBeatMs;
       float bpm = 60000.0f / (float)delta;
 
       // 合理範圍檢查（排除雜訊造成的異常值）
@@ -93,10 +99,10 @@ static void processSample(uint32_t red, uint32_t ir) {
         }
       }
     }
-    lastBeatMs = now;
+    lastBeatMs = sampleMs;
   }
 
-  // ===== SpO2：滑動窗口 =====
+  // SpO2：滑動窗口
   if (spo2SampleCount < SPO2_BUFFER_LEN) {
     redBuffer[spo2SampleCount] = red;
     irBuffer[spo2SampleCount] = ir;
@@ -228,13 +234,13 @@ String healthGetAlertMessage(const HealthData &data) {
   String msg = "";
 
   if (data.heartRate < HEART_RATE_MIN) {
-    msg += "⚠ 心率過低：" + String(data.heartRate) + " bpm\n";
+    msg += "心率過低：" + String(data.heartRate) + " bpm\n";
   } else if (data.heartRate > HEART_RATE_MAX) {
-    msg += "⚠ 心率過高：" + String(data.heartRate) + " bpm\n";
+    msg += "心率過高：" + String(data.heartRate) + " bpm\n";
   }
 
   if (data.spO2 > 0 && data.spO2 < SPO2_ALERT_THRESHOLD) {
-    msg += "⚠ 血氧過低：" + String(data.spO2) + "%\n";
+    msg += "血氧過低：" + String(data.spO2) + "%\n";
   }
 
   return msg;

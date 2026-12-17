@@ -1,15 +1,14 @@
-/// 資料模型定義 - 使用者、健康、位置、提醒、警報等
+/// Firestore 資料模型。
 ///
-/// 欄位名稱即為 Firestore 資料契約，Cloud Functions 寫入時必須使用相同名稱。
+/// 欄位名稱要跟 Cloud Functions 寫入的一致。
 library;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../config/app_config.dart';
 
-// ==================== 安全解析輔助函式 ====================
-// Firestore 文件可能缺欄位或型別不符（例如 int / double 混用），
-// 以下函式確保解析失敗時回傳預設值而不是讓整個畫面崩潰。
+// Firestore 文件可能缺欄位或型別不對（例如 int / double 混用），
+// 解析失敗就回傳預設值，不要讓整個畫面掛掉。
 
 Map<String, dynamic> _dataOf(DocumentSnapshot doc) {
   final raw = doc.data();
@@ -54,7 +53,7 @@ DateTime? _asDateTime(dynamic v) {
   return null;
 }
 
-// ==================== 使用者資料模型 ====================
+// 長者基本資料
 
 class UserData {
   final String uid;
@@ -77,7 +76,6 @@ class UserData {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
-  /// 從 Firestore 文件建立物件
   factory UserData.fromFirestore(DocumentSnapshot doc) {
     final data = _dataOf(doc);
     return UserData(
@@ -92,7 +90,6 @@ class UserData {
     );
   }
 
-  /// 轉換為可寫入 Firestore 的 Map
   Map<String, dynamic> toFirestore() {
     return {
       'name': name,
@@ -106,7 +103,7 @@ class UserData {
   }
 }
 
-// ==================== 健康資料模型 ====================
+// 健康資料
 
 class HealthData {
   final String id;
@@ -164,7 +161,7 @@ class HealthData {
   }
 }
 
-// ==================== 位置資料模型 ====================
+// 位置
 
 class LocationData {
   final String id;
@@ -210,7 +207,7 @@ class LocationData {
   }
 }
 
-// ==================== 地理圍欄模型 ====================
+// 地理圍欄
 
 class GeofenceData {
   final String id;
@@ -260,7 +257,6 @@ class GeofenceData {
     };
   }
 
-  /// 複製並修改部分欄位
   GeofenceData copyWith({
     String? name,
     double? centerLatitude,
@@ -281,7 +277,7 @@ class GeofenceData {
   }
 }
 
-// ==================== 提醒模型 ====================
+// 提醒
 
 enum ReminderType { medication, schedule, checkup, other }
 
@@ -359,7 +355,7 @@ class Reminder {
   }
 }
 
-// ==================== 警報模型 ====================
+// 警報
 
 /// Firestore `alerts.type` 的合法值；未知值一律視為 other
 enum AlertType { fall, geofenceExit, abnormalHeartRate, lowSpO2, sos, other }

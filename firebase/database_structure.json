@@ -43,6 +43,19 @@
             "gpsValid": true,
             "confidence": 0.92
           }
+        },
+        "device": {
+          "_說明": "ESP32 連上 Firebase 後覆寫一次；pairingCode 給 onBindRequestCreate 比對",
+          "pairingCode": "YOUR_PAIRING_CODE",
+          "firmware": "1.2"
+        },
+        "geofences": {
+          "_說明": "onGeofenceWrite 從 Firestore geofences 同步（只含 isActive 的圍欄）；ESP32 每分鐘讀取一次",
+          "geofenceDocId123": {
+            "lat": 25.033,
+            "lng": 121.5654,
+            "radius": 500
+          }
         }
       }
     },
@@ -60,17 +73,32 @@
         "abnormalHeartRate": 1779589800000,
         "lowSpO2": 1779589800000
       }
+    },
+    "bindAttempts": {
+      "_說明": "Cloud Functions 專用：配對碼錯誤次數，10 分鐘內錯 5 次暫時拒絕綁定",
+      "U001": {
+        "windowStart": 1779588000000,
+        "fails": 1
+      }
     }
   },
 
   "firestore": {
     "_說明": "欄位名稱與 flutter_app/lib/models/user_data.dart 完全一致",
     "caregivers": {
-      "_說明": "文件 ID = 照護者 Firebase Auth uid（匿名登入）；App 寫入",
+      "_說明": "文件 ID = 照護者 Firebase Auth uid（匿名登入）；fcmToken、updatedAt 由 App 寫入，elderIds 只由 onBindRequestCreate 寫入",
       "authUid_abc123": {
         "elderIds": ["U001"],
         "fcmToken": "FCM_DEVICE_TOKEN",
         "updatedAt": "2026-05-24T10:30:00Z"
+      }
+    },
+    "bindRequests": {
+      "_說明": "文件 ID = 照護者 uid；App 建立，onBindRequestCreate 驗證成功就刪除，失敗改成 status = rejected 並移除 pairingCode",
+      "authUid_abc123": {
+        "elderId": "U001",
+        "pairingCode": "YOUR_PAIRING_CODE",
+        "createdAt": "2026-05-24T10:29:50Z"
       }
     },
     "users": {

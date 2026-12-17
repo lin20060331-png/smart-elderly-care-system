@@ -1,8 +1,7 @@
-/// 設定頁面 - 長者基本資料、緊急聯絡人、裝置與應用程式資訊
+/// 設定頁：長者基本資料、緊急聯絡人、裝置與 App 資訊
 ///
-/// 長者基本資料存放於 Firestore `users/{ELDER_ID}`（安全規則僅允許
-/// 負責此長者的照護者讀寫）。若讀取或寫入失敗（例如權限不足、離線），
-/// 畫面仍可正常顯示，只會提示錯誤而不會崩潰。
+/// 長者資料存在 Firestore `users/{ELDER_ID}`，只有負責的照護者能讀寫。
+/// 讀寫失敗（權限不足、離線）時只跳錯誤提示，畫面照常顯示。
 library;
 
 import 'package:flutter/material.dart';
@@ -54,6 +53,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// 綁定失敗時重新用配對碼申請，成功後重新讀取長者資料
+  Future<void> _retryBinding() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final error = await AuthService().signInAndRegister();
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(content: Text(error == null ? '已綁定長者' : '綁定失敗：$error')),
+    );
+    if (error == null) {
+      await _loadElder();
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final elder = _elder;
@@ -70,7 +84,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            // ==================== 長者資料 ====================
+            // 長者資料
             _buildSectionHeader('長者資料', Icons.person),
             if (_isLoading)
               const Padding(
@@ -110,7 +124,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
             const Divider(),
 
-            // ==================== 緊急聯絡人 ====================
+            // 緊急聯絡人
             _buildSectionHeader('緊急聯絡人', Icons.contact_phone),
             ListTile(
               leading: const Icon(Icons.contact_emergency, color: Colors.teal),
@@ -125,7 +139,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const Divider(),
 
-            // ==================== 監測說明 ====================
+            // 監測說明
             _buildSectionHeader('監測與通知', Icons.notifications),
             ListTile(
               leading: const Icon(Icons.monitor_heart, color: Colors.blue),
@@ -149,7 +163,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const Divider(),
 
-            // ==================== 關於 ====================
+            // 關於
             _buildSectionHeader('關於', Icons.info),
             const ListTile(
               leading: Icon(Icons.elderly, color: Colors.grey),
@@ -160,6 +174,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.badge_outlined, color: Colors.grey),
               title: const Text('照護者 ID'),
               subtitle: Text(AuthService().uid ?? '尚未登入'),
+            ),
+            ListTile(
+              leading: Icon(
+                AuthService().bindError == null ? Icons.link : Icons.link_off,
+                color: AuthService().bindError == null
+                    ? Colors.green
+                    : Colors.red,
+              ),
+              title: const Text('長者綁定'),
+              subtitle: Text(AuthService().bindError ?? '已綁定'),
+              trailing: AuthService().bindError == null
+                  ? null
+                  : TextButton(
+                      onPressed: _retryBinding,
+                      child: const Text('重試'),
+                    ),
             ),
             const ListTile(
               leading: Icon(Icons.info_outline, color: Colors.grey),
@@ -173,7 +203,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// 建立分組標題
   Widget _buildSectionHeader(String title, IconData icon) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),

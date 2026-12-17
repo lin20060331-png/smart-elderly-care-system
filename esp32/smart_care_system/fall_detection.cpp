@@ -17,7 +17,7 @@
 #include <Wire.h>
 #include <math.h>
 
-// ==================== TFLite 模型（自動偵測） ====================
+// TFLite 模型（自動偵測）
 // fall_detection_model.h 由 ai_model/convert_to_header.py 產生，
 // 內含 fall_detection_model[]、fall_detection_model_len、
 // fall_detection_scaler_mean[]、fall_detection_scaler_std[]。
@@ -47,7 +47,7 @@
   static_assert(FALL_MODEL_INPUT_SIZE == TFLITE_INPUT_SIZE,
                 "模型輸入大小與 config.h 的 TFLITE_INPUT_SIZE 不一致");
 
-// ==================== TFLite 推論用變數 ====================
+// TFLite 推論用變數
 static tflite::MicroErrorReporter tflErrorReporter;
 static tflite::AllOpsResolver tflResolver;
 static const tflite::Model *tflModel = nullptr;
@@ -59,22 +59,22 @@ alignas(16) static uint8_t tflArena[TFLITE_ARENA_SIZE];
 
 static bool tflModelLoaded = false;
 
-// ==================== IMU 環形緩衝區（模型輸入單位） ====================
+// IMU 環形緩衝區（模型輸入單位）
 // 每筆：ax, ay, az（m/s²）, gx, gy, gz（度/秒）
 static float imuBuffer[TFLITE_WINDOW_SIZE][TFLITE_NUM_AXES];
 static uint16_t bufHead = 0;   // 下一筆寫入位置（緩衝區滿時即為最舊一筆）
 static uint16_t bufCount = 0;  // 目前已存筆數
 
-// ==================== 跌倒確認狀態機 ====================
+// 跌倒確認狀態機
 static int16_t pendingSamples = -1;  // -1：閒置；>=0：閾值觸發後剩餘待收集筆數
 static float peakImpactG = 0.0f;     // 觸發後的最大加速度（g）
 
-// ==================== 計步器變數 ====================
+// 計步器變數
 static uint32_t stepCount = 0;
 static unsigned long lastStepTimeMs = 0;
 static float prevMagnitude = 1.0f; // 上一次合成加速度
 
-// ==================== MPU6050 暫存器定義 ====================
+// MPU6050 暫存器定義
 #define MPU6050_REG_PWR_MGMT_1   0x6B
 #define MPU6050_REG_SMPLRT_DIV   0x19
 #define MPU6050_REG_CONFIG       0x1A
@@ -82,7 +82,7 @@ static float prevMagnitude = 1.0f; // 上一次合成加速度
 #define MPU6050_REG_GYRO_CONFIG  0x1B
 #define MPU6050_REG_ACCEL_XOUT_H 0x3B
 
-// ==================== 內部函式 ====================
+// 內部函式
 
 // 寫入 MPU6050 暫存器
 static bool mpuWriteRegister(uint8_t reg, uint8_t value) {
@@ -140,8 +140,7 @@ static void initTfLiteModel() {
                 (unsigned)fall_detection_model_len, (unsigned)TFLITE_ARENA_SIZE);
 #else
   tflModelLoaded = false;
-  Serial.println("[跌倒偵測] 找不到 fall_detection_model.h，AI 模型已停用，僅使用閾值偵測");
-  Serial.println("[跌倒偵測] 請執行 ai_model/train_fall_detection.py 產生模型標頭檔後重新編譯");
+  Serial.println("[跌倒偵測] 沒有 fall_detection_model.h，使用閾值判斷");
 #endif
 }
 
@@ -227,15 +226,15 @@ static void updateStepCounter(float magnitude) {
   prevMagnitude = magnitude;
 }
 
-// ==================== 公開函式 ====================
+// 公開函式
 
 bool fallDetectionInit() {
   // 初始化 I2C（若尚未初始化）
   Wire.begin(MPU6050_SDA_PIN, MPU6050_SCL_PIN);
   Wire.setClock(400000); // 400kHz 快速模式
 
-  // 喚醒 MPU6050（預設為睡眠模式）
-  if (!mpuWriteRegister(MPU6050_REG_PWR_MGMT_1, 0x00)) {
+  // MPU6050 開機預設是睡眠模式
+  if (!mpuWriteRegister(MPU6050_REG_PWR_MGMT_1, 0x01)) { // 喚醒，時脈用 X 軸陀螺儀 PLL
     Serial.println("[跌倒偵測] MPU6050 初始化失敗：I2C 通訊錯誤");
     return false;
   }
@@ -326,7 +325,7 @@ FallResult fallDetect() {
   updateStepCounter(accelMag);
   pushImuSample(imuData);
 
-  // ===== 第一階段：閾值判定 =====
+  // 第一階段：閾值判定
   if (pendingSamples < 0) {
     if (accelMag > FALL_THRESHOLD_G || gyroMag > FALL_GYRO_THRESHOLD_DPS) {
       Serial.printf("[跌倒偵測] 閾值觸發！加速度=%.2fg，角速度=%.1f°/s，收集後續資料中...\n",
@@ -348,7 +347,7 @@ FallResult fallDetect() {
   result.thresholdTriggered = true;
   result.impactMagnitude = peakImpactG;
 
-  // ===== 第二階段：AI 模型確認 =====
+  // 第二階段：AI 模型確認
   float confidence = runTfLiteInference();
   result.aiConfidence = confidence;
 

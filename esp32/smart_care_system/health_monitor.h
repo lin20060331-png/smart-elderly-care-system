@@ -19,7 +19,7 @@ struct HealthData {
 // 初始化 MAX30102 感測器
 bool healthMonitorInit();
 
-// 持續輪詢感測器（非阻塞），需在每次 loop() 呼叫
+// 輪詢感測器 FIFO（非阻塞），由 sensorTask 定期呼叫，間隔需小於 1 秒（FIFO 32 筆 @25Hz）
 void healthMonitorUpdate();
 
 // 取得目前的健康數據（心率 + 血氧），不會阻塞

@@ -1,4 +1,4 @@
-# 照護者端 App 建置說明（智慧長者照護系統）
+# 照護者 App 建置說明
 
 本目錄只包含 `lib/` 原始碼與 `pubspec.yaml`，**沒有** `android/`、`ios/` 平台專案，
 也**沒有** `lib/firebase_options.dart`。請依下列步驟產生後再執行。
@@ -35,14 +35,17 @@ flutterfire configure
 ## 4. Firebase 主控台設定
 
 1. **Authentication → 登入方式 → 啟用「匿名」**。
-   App 啟動時會以匿名方式登入，並寫入 `caregivers/{uid}`：
-   `{ elderIds: ["U001"], fcmToken, updatedAt }`。未啟用時 App 將無法讀取任何資料。
+   App 啟動時會以匿名方式登入，寫入 `caregivers/{uid}`（`fcmToken`、`updatedAt`），
+   再建立 `bindRequests/{uid}` 送出長者 ID 和配對碼。Cloud Functions `onBindRequestCreate`
+   比對裝置登記的配對碼，正確才把長者加進 `elderIds`。未啟用匿名登入時 App 無法讀取任何資料。
+   綁定結果顯示在設定頁的「長者綁定」，失敗可以按「重試」。
 2. 部署 Firestore 安全規則與索引（在 `firebase/` 目錄）：
    `firebase deploy --only firestore:rules,firestore:indexes`
 3. **Cloud Messaging**：iOS 需在 Firebase 主控台上傳 APNs 金鑰才能收到推播。
 
-長者 ID 定義在 `lib/config/app_config.dart` 的 `AppConfig.ELDER_ID`（預設 `U001`），
-必須與 ESP32 `config.h` 的 `USER_ID` 一致。
+長者 ID 和配對碼定義在 `lib/config/app_config.dart` 的 `AppConfig.ELDER_ID`（預設 `U001`）、
+`AppConfig.ELDER_PAIRING_CODE`，必須與 ESP32 `config.h` 的 `USER_ID`、`PAIRING_CODE` 一致。
+裝置要先開機連上 Firebase 一次（登記配對碼），App 才綁定得了。
 
 ## 5. Google Maps API 金鑰
 
@@ -104,6 +107,6 @@ flutter run
 
 - 健康資料（`health_records`）與長者位置（`locations`）由 ESP32 上傳至 Realtime Database，
   再由 Cloud Functions 寫入 Firestore；App **只讀取**，不會寫入。
-- 地理圍欄越界判斷由 Cloud Functions 依 ESP32 GPS 位置執行，App 只負責管理 `geofences` 文件。
+- App 只管理 `geofences` 文件；Cloud Functions 依 ESP32 的 GPS 位置判斷越界並推播，同時把啟用中的圍欄同步到 RTDB 給 ESP32 下載（裝置端用來發 LINE 通知）。
 - 警報（`alerts`）由 Cloud Functions 建立並推播；App 可建立手動緊急求助（SOS），
   並只能更新 `isRead` / `isResolved`。

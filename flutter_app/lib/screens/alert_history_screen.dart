@@ -1,4 +1,4 @@
-/// 警報紀錄頁面 - 顯示所有緊急通知紀錄
+/// 警報紀錄頁
 library;
 
 import 'package:flutter/material.dart';
@@ -175,7 +175,6 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
     );
   }
 
-  /// 統計項目元件
   Widget _buildStatItem(String label, String value, Color color) {
     return Column(
       children: [
@@ -192,7 +191,6 @@ class _AlertHistoryScreenState extends State<AlertHistoryScreen> {
     );
   }
 
-  /// 警報詳細資訊
   void _showAlertDetail(BuildContext context, AlertRecord alert) {
     showModalBottomSheet(
       context: context,

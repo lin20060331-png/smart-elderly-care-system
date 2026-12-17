@@ -1,4 +1,4 @@
-/// 健康指標卡片元件 - 示示單項健康資料
+/// 單項健康數據卡片
 library;
 
 import 'package:flutter/material.dart';
@@ -84,7 +84,6 @@ class HealthCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              // 指標標題
               Text(
                 title,
                 style: theme.textTheme.bodySmall?.copyWith(

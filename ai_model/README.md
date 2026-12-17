@@ -1,10 +1,9 @@
-# 跌倒偵測 AI 模型 - 訓練與部署指南
+# 跌倒偵測模型
 
-## 概述
+用 TensorFlow 訓練，轉成 TFLite 後以 TensorFlow Lite for Microcontrollers 跑在 ESP32 上。
 
-本模型為智慧長者照護系統的跌倒偵測元件，使用 TensorFlow Lite for Microcontrollers 部署於 ESP32。
+## 模型規格
 
-模型規格：
 - 輸入：50 個時間樣本 x 6 軸感測器數據 (ax, ay, az, gx, gy, gz) = 300 個特徵（float32）
 - 取樣率：50 Hz（窗口長度 1 秒），與 ESP32 `config.h` 的 `IMU_SAMPLE_RATE_HZ` 一致
 - 單位：加速度 m/s²、角速度 度/秒
@@ -103,6 +102,6 @@ python convert_to_header.py fall_detection.tflite ../esp32/smart_care_system/fal
 
 ## 注意事項
 
-- 本模型使用合成數據訓練，實際部署前建議使用真實跌倒數據進行微調
+- 訓練資料由 `train_fall_detection.py` 的 `generate_normal_activity()`、`generate_fall_data()` 產生（模擬的日常活動與跌倒波形）
 - 若修改 `WINDOW_SIZE`、`NUM_AXES` 或取樣率，必須同步修改 ESP32 `config.h` 的 `TFLITE_WINDOW_SIZE`、`TFLITE_NUM_AXES`、`IMU_SAMPLE_RATE_HZ`（韌體編譯時會以 `static_assert` 檢查窗口設定是否一致）
 - 韌體在加速度或角速度超過閾值後，會再收集約 0.5 秒資料才推論，讓衝擊落在窗口中段，與訓練資料分布一致

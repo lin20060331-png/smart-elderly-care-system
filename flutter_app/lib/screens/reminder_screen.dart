@@ -1,4 +1,4 @@
-/// 用藥與行程提醒管理頁面
+/// 用藥與行程提醒
 library;
 
 import 'package:flutter/material.dart';
@@ -139,7 +139,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
     );
   }
 
-  /// 建立單則提醒卡片
   Widget _buildReminderTile(Reminder reminder) {
     final timeFormat = DateFormat('HH:mm');
     final dateFormat = DateFormat('MM/dd');
@@ -271,7 +270,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
     );
   }
 
-  /// 新增提醒表單
   void _showAddReminderDialog(BuildContext context) {
     final titleController = TextEditingController();
     final descController = TextEditingController();
@@ -333,7 +331,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
                       },
                     ),
                     const SizedBox(height: 16),
-                    // 標題輸入
                     TextField(
                       controller: titleController,
                       decoration: const InputDecoration(
@@ -344,7 +341,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    // 描述輸入
                     TextField(
                       controller: descController,
                       decoration: const InputDecoration(
@@ -356,7 +352,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
                       maxLines: 2,
                     ),
                     const SizedBox(height: 12),
-                    // 日期選擇
                     ListTile(
                       leading: const Icon(Icons.calendar_today),
                       title: Text(
@@ -382,7 +377,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
                         }
                       },
                     ),
-                    // 時間選擇
                     ListTile(
                       leading: const Icon(Icons.access_time),
                       title: Text(selectedTime.format(context)),
@@ -434,7 +428,6 @@ class _ReminderScreenState extends State<ReminderScreen> {
                         ),
                       ),
                     const SizedBox(height: 20),
-                    // 儲存按鈕
                     SizedBox(
                       width: double.infinity,
                       height: 48,
@@ -490,8 +483,7 @@ class _ReminderScreenState extends State<ReminderScreen> {
       recurringPattern: recurringPattern,
     );
 
-    // 只寫入 Firestore；依排定時間發出本機通知（zonedSchedule）尚未實作，
-    // 因此不在建立當下顯示通知，以免時間擊錯誤。
+    // 寫入 Firestore 後，到期通知由 Cloud Functions scheduledReminderCheck 用 FCM 推播
     final messenger = ScaffoldMessenger.of(this.context);
     Navigator.pop(context);
 

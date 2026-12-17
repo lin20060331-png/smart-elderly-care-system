@@ -1,8 +1,8 @@
 # 智慧長者照護系統（Smart Elderly Care System）
 
-> 🏆 **2026 智慧醫護創新科技全國應用大賽　創新科技組　第二名**
+> **2026 智慧醫護創新科技全國應用大賽　創新科技組　第二名**
 
-結合 ESP32 穿戴裝置、TFLite 跌倒偵測模型、Firebase 雲端與 Flutter 照護者 App 的長者安全照護系統：長者跌倒、走失或心率血氧異常時，照護者能即時透過 App 推播與 LINE 收到警報。
+長者配戴 ESP32 裝置，跌倒、走出設定範圍或心率血氧異常時，照護者會在 Flutter App 收到推播，家屬也會收到 LINE 通知。跌倒判斷用的是我們自己訓練的 TFLite 模型，雲端使用 Firebase。
 
 ## 目錄
 
@@ -21,8 +21,6 @@
 ---
 
 ## 1. 專案簡介
-
-本專案為一套完整的智慧長者照護系統，整合穿戴式硬體裝置、行動應用程式、雲端服務與人工智慧模型，為長者提供即時健康監測與安全守護。
 
 ### 系統架構
 
@@ -46,18 +44,15 @@
 
 完整欄位定義請見 [`firebase/database_structure.json`](firebase/database_structure.json)。
 
-### 核心功能
+### 功能
 
-| 功能模組 | 說明 |
-|----------|------|
-| GPS 即時定位 | 透過 NEO-6M 模組追蹤長者位置 |
-| 跌倒偵測 | MPU6050 加速度計 + TFLite AI 模型判定跌倒事件 |
-| 心率血氧監測 | MAX30102 感測器即時量測心率與 SpO2 |
-| 電子圍欄 | 設定安全區域，越界時自動發送警報 |
-| 用藥提醒 | Cloud Functions 每 5 分鐘檢查到期提醒並推播 |
-| LINE 緊急通知 | 跌倒、健康異常等事件透過 LINE Messaging API 即時推送 |
-| 雲端資料同步 | 所有感測器資料即時同步至 Firebase |
-| 照護者 APP | Flutter 跨平台應用，提供地圖、健康圖表、警報歷史等介面 |
+- 定位：NEO-6M GPS
+- 跌倒偵測：MPU6050 先用加速度閾值篩選，再用 TFLite 模型確認
+- 心率、血氧：MAX30102
+- 電子圍欄：在 App 設定範圍，離開時發警報
+- 用藥／行程提醒：Cloud Functions 每 5 分鐘檢查一次，到期就推播
+- LINE 通知：跌倒、健康異常時由 ESP32 直接透過 LINE Messaging API 發送
+- 照護者 App（Flutter）：地圖、健康圖表、警報紀錄、圍欄與提醒設定
 
 ### 專案目錄結構
 
@@ -95,10 +90,10 @@ smart-elderly-care-system/
 
 ### 2.1 安全性
 
-- **API 金鑰與密鑰禁止寫死於正式環境**：`config.h` 中的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_CHANNEL_ACCESS_TOKEN` 以及 `app_config.dart` 中的 `GOOGLE_MAPS_API_KEY` 均為佔位符，僅供開發測試使用。正式部署時應透過環境變數或安全金鑰管理服務注入。
-- **Firebase Database Secret 已過時**：建議改用 Firebase Admin SDK 搭配服務帳戶金鑰進行伺服器端驗證。
-- **HTTPS 傳輸**：ESP32 與 Firebase、LINE Messaging API 的通訊均應使用 HTTPS，確認憑證驗證已啟用。
-- **照護者綁定**：目前 App 以匿名登入並自行在 `caregivers/{uid}` 綁定長者 ID，僅適用於展示；正式上線應改由管理端或 Custom Claims 指派。
+- **金鑰與密碼**：`config.h` 的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_CHANNEL_ACCESS_TOKEN`、`PAIRING_CODE` 和 `app_config.dart` 的 `GOOGLE_MAPS_API_KEY`、`ELDER_PAIRING_CODE` 在 repo 裡都是佔位字串，燒錄或建置前換成自己的值，真正的值不要 commit。
+- **Firebase Database Secret**：裝置用 Database Secret 寫入 Realtime Database，這把密鑰可以讀寫整個資料庫，只放在裝置的 `config.h`，不要外流。
+- **HTTPS**：ESP32 連 LINE Messaging API 時會用內建的 DigiCert Global Root G3 根憑證驗證伺服器（`notification.cpp`）。
+- **照護者綁定**：App 匿名登入後，用長者 ID 和裝置的配對碼申請綁定，由 Cloud Functions 比對裝置登記的配對碼，正確才把長者加入 `caregivers/{uid}.elderIds`；App 不能自己改 `elderIds`。同一位長者 10 分鐘內配對碼錯誤 5 次就會暫時鎖住。
 
 ### 2.2 Firebase 專案
 
@@ -172,8 +167,8 @@ smart-elderly-care-system/
 
 | 項目 | 版本需求 |
 |------|---------|
-| Flutter SDK | >= 3.10.0 |
-| Dart SDK | >= 3.0.0, < 4.0.0 |
+| Flutter SDK | >= 3.22.0 |
+| Dart SDK | >= 3.3.0, < 4.0.0 |
 | Android SDK | API Level 21 以上 |
 | Android Studio | 最新穩定版（用於 Android SDK 管理） |
 | Xcode | 15.0 以上（僅 macOS，iOS 開發需要） |
@@ -311,6 +306,10 @@ firebase --version
 開啟 `esp32/smart_care_system/config.h`，填入以下欄位：
 
 ```cpp
+// 長者 ID 與配對碼（配對碼要和 App 的 ELDER_PAIRING_CODE 相同）
+#define USER_ID "U001"
+#define PAIRING_CODE "自己設定的配對碼"
+
 // WiFi 設定
 #define WIFI_SSID "你的WiFi名稱"
 #define WIFI_PASSWORD "你的WiFi密碼"
@@ -323,7 +322,7 @@ firebase --version
 #define LINE_CHANNEL_ACCESS_TOKEN "你的Channel_access_token"
 #define LINE_TARGET_ID "接收通知的User_ID或Group_ID"
 
-// 電子圍欄中心座標（依長者住所設定）
+// 預設圍欄（開機後還沒從 Firebase 下載到 App 設定的圍欄前使用）
 #define GEOFENCE_CENTER_LAT 25.0330    // 緯度
 #define GEOFENCE_CENTER_LNG 121.5654   // 經度
 #define GEOFENCE_RADIUS_M 500.0        // 半徑（公尺）
@@ -331,9 +330,11 @@ firebase --version
 
 ### 5.3 app_config.dart 設定（Flutter）
 
-開啟 `flutter_app/lib/config/app_config.dart`，填入 Google Maps API 金鑰：
+開啟 `flutter_app/lib/config/app_config.dart`，填入 Google Maps API 金鑰、長者 ID 和配對碼（`ELDER_ID`、`ELDER_PAIRING_CODE` 要和 `config.h` 的 `USER_ID`、`PAIRING_CODE` 相同）：
 
 ```dart
+static const String ELDER_ID = 'U001';
+static const String ELDER_PAIRING_CODE = '自己設定的配對碼';
 static const String GOOGLE_MAPS_API_KEY = '你的Google_Maps_API_Key';
 ```
 
@@ -413,7 +414,7 @@ firebase deploy --only functions
 部署完成後，至 Firebase Console 確認：
 - Realtime Database 規則已更新
 - Firestore 規則已更新
-- Cloud Functions 已上線（應可看到 `onHealthDataCreate`、`onLocationWrite`、`onFallEventCreate`、`scheduledReminderCheck`、`manualHealthCheck` 等函式）
+- Cloud Functions 已上線（應可看到 `onHealthDataCreate`、`onLocationWrite`、`onFallEventCreate`、`scheduledReminderCheck`、`manualHealthCheck`、`onGeofenceWrite`、`onBindRequestCreate`）
 
 ### 步驟 2：AI 模型訓練與匯出
 
@@ -459,12 +460,7 @@ python convert_to_header.py
    - Flash Size：`4MB (32Mb)`
    - Port：選擇 ESP32 連接的序列埠
 5. 點選 **上傳** 按鈕
-6. 上傳成功後，開啟序列埠監控器（鮑率 115200），確認看到初始化訊息：
-   ```
-   ========================================
-     智慧長照系統 v1.1
-   ========================================
-   ```
+6. 上傳成功後，開啟序列埠監控器（鮑率 115200），應該會看到 `智慧長照系統 v1.2  使用者 ID: U001`，最後出現 `[系統] 初始化完成`
 
 ### 步驟 4：Flutter APP 建置與安裝
 
@@ -476,7 +472,7 @@ cd flutter_app
 flutter pub get
 
 # 4.3 首次建置請先依 SETUP.md 產生 android/、ios/ 與 firebase_options.dart
-flutter create . --project-name smart_elderly_care
+flutter create . --org com.example.eldercare --platforms=android,ios
 flutterfire configure
 
 # 4.4 確認環境
@@ -493,7 +489,7 @@ flutter run
 
 ### 步驟 5：系統整合測試
 
-1. 確認 ESP32 已開機並連上 WiFi（序列埠顯示 `[系統] WiFi 連線成功`）
+1. 確認 ESP32 已開機並連上 WiFi（序列埠顯示 `[WiFi] 連線成功，IP: ...`）
 2. 確認 GPS 模組已定位（序列埠顯示經緯度與衛星數）
 3. 開啟 Flutter APP，前往地圖頁面，確認可看到裝置位置
 4. 前往健康頁面，確認心率與血氧數據正常顯示
@@ -527,10 +523,13 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 - 若需暫停服務以節省費用：
   ```bash
   # 停用 Cloud Functions
-  firebase functions:delete onLocationUpdate
-  firebase functions:delete onFallDetected
-  firebase functions:delete onHealthDataUpdate
-  firebase functions:delete scheduledMedicationReminder
+  firebase functions:delete onHealthDataCreate
+  firebase functions:delete onLocationWrite
+  firebase functions:delete onFallEventCreate
+  firebase functions:delete scheduledReminderCheck
+  firebase functions:delete manualHealthCheck
+  firebase functions:delete onGeofenceWrite
+  firebase functions:delete onBindRequestCreate
   ```
 - **注意**：刪除函式後需重新部署才能恢復功能。
 
@@ -543,7 +542,7 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 ### 7.4 Cloud Functions
 
 - Cloud Functions 為事件驅動型服務，無需手動啟停
-- `scheduledMedicationReminder` 為定時排程，每分鐘自動執行一次
+- `scheduledReminderCheck` 為定時排程，每 5 分鐘執行一次
 - 即使所有裝置離線，Cloud Functions 仍持續運作
 ## 8. 測試流程
 
@@ -562,7 +561,7 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 | 測試項目 | 驗證方式 | 預期結果 |
 |---------|---------|---------|
 | WiFi 連線 | 序列埠觀察連線狀態 | 15 秒內顯示連線成功與 IP 位址 |
-| WiFi 斷線重連 | 暫時關閉路由器後重新開啟 | 自動重連（間隔 5 秒） |
+| WiFi 斷線重連 | 暫時關閉路由器後重新開啟 | 自動重連（每 30 秒重試一次） |
 | Firebase 寫入 | Firebase Console 檢查 Realtime Database | `/users/U001/` 下有即時資料更新 |
 | Firebase 連線失敗恢復 | 模擬網路中斷後恢復 | 恢復後自動重新同步 |
 
@@ -606,27 +605,17 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 
 ### 8.7 電子圍欄警報測試
 
-1. 在 `config.h` 中設定較小的圍欄半徑（如 50 公尺）以方便測試
-2. 將裝置帶離圍欄中心超過設定半徑
-3. 確認序列埠顯示越界警報
-4. 確認 LINE 收到越界通知
-5. 確認 Firebase `alerts` 節點記錄了越界事件
+1. 在 App 的電子圍欄頁新增一個半徑較小的圍欄（如 50 公尺）
+2. 確認 Realtime Database 出現 `/users/U001/geofences`，1 分鐘內序列埠顯示「已套用 App 的圍欄設定」
+3. 將裝置帶離圍欄中心超過設定半徑
+4. 確認序列埠顯示越界訊息、LINE 收到越界通知
+5. 確認 Firestore `alerts` 出現 `geofenceExit` 紀錄、App 收到推播
 
 ### 8.8 用藥提醒測試
 
-1. 在 Firebase Realtime Database 中新增用藥設定：
-   ```json
-   {
-     "users/U001/medications/med001": {
-       "name": "測試藥物",
-       "dosage": "1 顆",
-       "schedule": "目前時間+1分鐘(HH:mm格式)",
-       "active": true
-     }
-   }
-   ```
-2. 等待排程時間到達，確認 APP 收到推播通知
-3. 確認 Firebase `notifications` 節點有對應紀錄
+1. 在 App 的提醒頁新增一筆提醒，時間設在幾分鐘後（也可以直接在 Firestore `reminders` 新增文件，欄位見 `firebase/database_structure.json`）
+2. 等排程執行（每 5 分鐘檢查一次），確認手機收到推播
+3. 確認該筆 `reminders` 文件多了 `lastNotifiedAt` 欄位
 ## 9. 常見問題排除
 
 ### 9.1 ESP32 無法連線 WiFi
@@ -674,7 +663,7 @@ ESP32 感測器 --> WiFi --> Firebase Realtime DB --> Cloud Functions --> FCM �
 | `google-services.json` 找不到 | 從 Firebase Console 下載並放入 `android/app/` 目錄 |
 | Gradle 建置失敗 | 執行 `flutter clean && flutter pub get`，確認 Android SDK 版本 |
 | Google Maps 顯示灰色 | 確認 API 金鑰已填入且帳單帳戶已啟用 |
-| `Dart SDK version` 不符 | 執行 `flutter upgrade` 升級至 3.10.0 以上 |
+| `Dart SDK version` 不符 | 執行 `flutter upgrade` 升級至 3.22.0 以上 |
 | iOS 建置失敗 | 執行 `cd ios && pod install`，確認 Xcode 版本 |
 
 ### 9.6 AI 模型準確度不佳

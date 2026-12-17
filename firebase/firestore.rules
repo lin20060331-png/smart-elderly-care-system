@@ -1,23 +1,17 @@
 rules_version = '2';
 
-// 智慧長者照護系統 - Firestore 安全規則
+// Firestore 安全規則
 //
-// 權限模型：
-//   照護者以 Firebase Auth（匿名登入）取得 uid，
-//   caregivers/{uid}.elderIds 列出此照護者負責的長者 ID（例如 ["U001"]）。
-//   照護者只能存取 userId 在自己 elderIds 中的文件。
+// 照護者匿名登入取得 uid，caregivers/{uid}.elderIds 記錄他負責哪些長者（例如 ["U001"]），
+// 只能存取 userId 在 elderIds 裡的文件。
 //
-// 【重要】目前允許使用者自行寫入 caregivers/{uid}.elderIds（自行綁定長者），
-//   僅供專題展示（Demo）使用！任何登入者都能把自己綁定到任意長者 ID 而讀取其資料。
-//   正式上線時必須改由管理者後台 / Cloud Functions（Admin SDK）或
-//   Custom Claims 進行綁定，並禁止客戶端修改 elderIds。
+// elderIds 只能由 Cloud Functions 寫入：App 在 bindRequests/{uid} 送出長者 ID 和配對碼，
+// onBindRequestCreate 比對裝置登記的配對碼，正確才把長者加進 elderIds。
 //
-// Cloud Functions 使用 Admin SDK，不受本規則限制。
+// Cloud Functions 用 Admin SDK，不受這份規則限制。
 
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // ===== 輔助函數 =====
 
     function signedIn() {
       return request.auth != null;
@@ -51,35 +45,48 @@ service cloud.firestore {
         && request.resource.data.userId == resource.data.userId;
     }
 
-    // ===== 照護者文件 =====
-    // 欄位：elderIds (list), fcmToken (string), updatedAt (timestamp)
+    // 照護者文件
+    // 欄位：elderIds (list，只有 Cloud Functions 能寫), fcmToken (string), updatedAt (timestamp)
     match /caregivers/{uid} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
-      allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['elderIds', 'fcmToken', 'updatedAt'])
-        && (!('elderIds' in request.resource.data) || request.resource.data.elderIds is list)
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['fcmToken', 'updatedAt'])
+        && (!('fcmToken' in request.resource.data) || request.resource.data.fcmToken is string);
+      allow update: if signedIn() && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['elderIds'])
         && (!('fcmToken' in request.resource.data) || request.resource.data.fcmToken is string);
     }
 
-    // ===== 長者基本資料（文件 ID 即長者 ID）=====
+    // 綁定申請：App 建立，Cloud Functions 處理後刪除（成功）或標記 rejected（失敗）
+    match /bindRequests/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['elderId', 'pairingCode', 'createdAt'])
+        && request.resource.data.elderId is string
+        && request.resource.data.pairingCode is string
+        && request.resource.data.pairingCode.size() <= 64;
+      allow update: if false;
+    }
+
+    // 長者基本資料（文件 ID 即長者 ID）
     match /users/{elderId} {
       allow read, create, update: if canAccessElder(elderId);
       allow delete: if false;
     }
 
-    // ===== 健康紀錄（僅 Cloud Functions 寫入）=====
+    // 健康紀錄（僅 Cloud Functions 寫入）
     match /health_records/{docId} {
       allow read: if canAccessExisting();
       allow write: if false;
     }
 
-    // ===== 位置紀錄（僅 Cloud Functions 寫入）=====
+    // 位置紀錄（僅 Cloud Functions 寫入）
     match /locations/{docId} {
       allow read: if canAccessExisting();
       allow write: if false;
     }
 
-    // ===== 地理圍欄（App 寫入，Cloud Functions 讀取）=====
+    // 地理圍欄（App 寫入，Cloud Functions 讀取）
     match /geofences/{docId} {
       allow read, delete: if canAccessExisting();
       allow create: if canCreate()
@@ -92,14 +99,14 @@ service cloud.firestore {
         && request.resource.data.radiusMeters <= 10000;
     }
 
-    // ===== 提醒（App 寫入）=====
+    // 提醒（App 寫入）
     match /reminders/{docId} {
       allow read, delete: if canAccessExisting();
       allow create: if canCreate();
       allow update: if canUpdate();
     }
 
-    // ===== 警報 =====
+    // 警報
     // Cloud Functions 建立；照護者可建立手動警報（例如 SOS），
     // 但更新時只能修改 isRead / isResolved，且不可刪除。
     match /alerts/{docId} {
@@ -116,7 +123,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ===== 其他路徑一律拒絕 =====
+    // 其他路徑一律拒絕
     match /{document=**} {
       allow read, write: if false;
     }

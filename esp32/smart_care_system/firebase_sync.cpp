@@ -3,8 +3,8 @@
  * 使用 Firebase ESP32 Client 函式庫上傳 JSON 資料
  * 至 Firebase Realtime Database（以資料庫密鑰認證）
  *
- * 裝置只寫入資料契約定義的路徑：latest、healthData、location、fallEvents；
- * 不再寫入 /alerts 與 /history（警報由 Cloud Functions 產生）。
+ * 裝置寫入 latest、healthData、location、fallEvents、device，讀取 geofences；
+ * 警報（/alerts）由 Cloud Functions 產生，裝置不寫。
  */
 
 // 讓 ArduinoJson 支援 64 位元整數（timestamp 為 Unix 毫秒，超過 32 位元）
@@ -22,7 +22,7 @@ static FirebaseAuth firebaseAuth;
 static FirebaseConfig firebaseConfig;
 static bool firebaseReady = false;
 
-// ==================== 內部函式 ====================
+// 內部函式
 
 // 將 ArduinoJson 文件寫入指定路徑（set 覆蓋 或 push 新增）
 static bool writeJson(const String &path, JsonDocument &doc, bool usePush) {
@@ -48,7 +48,7 @@ static void addTimestamp(JsonDocument &doc, uint64_t timestampMs) {
   }
 }
 
-// ==================== 公開函式 ====================
+// 公開函式
 
 bool firebaseInit() {
   if (!WiFi.isConnected()) {
@@ -65,7 +65,7 @@ bool firebaseInit() {
 
   // 初始化 Firebase
   Firebase.begin(&firebaseConfig, &firebaseAuth);
-  Firebase.reconnectWiFi(true);
+  Firebase.reconnectWiFi(false); // WiFi 重連交給 wifi_manager，避免兩邊同時重連
 
   // 設定回應大小
   firebaseData.setResponseSize(1024);
@@ -94,7 +94,7 @@ FirebaseStatus firebaseSyncData(
 
   const String basePath = String(FIREBASE_PATH);
 
-  // ===== 1. /users/{elderId}/latest（set） =====
+  // 1. /users/{elderId}/latest（set）
   {
     StaticJsonDocument<384> doc;
     addTimestamp(doc, timestampMs);
@@ -112,7 +112,7 @@ FirebaseStatus firebaseSyncData(
     }
   }
 
-  // ===== 2. /users/{elderId}/healthData（push，僅在量測有效時） =====
+  // 2. /users/{elderId}/healthData（push，僅在量測有效時）
   if (health.isValid) {
     StaticJsonDocument<192> doc;
     addTimestamp(doc, timestampMs);
@@ -122,7 +122,7 @@ FirebaseStatus firebaseSyncData(
     writeJson(basePath + "/healthData", doc, true);
   }
 
-  // ===== 3. /users/{elderId}/location（set，僅在 GPS 定位有效時） =====
+  // 3. /users/{elderId}/location（set，僅在 GPS 定位有效時）
   if (gps.isValid) {
     StaticJsonDocument<256> doc;
     addTimestamp(doc, timestampMs);
@@ -160,6 +160,62 @@ FirebaseStatus firebaseSendFallEvent(
 
   Serial.println("[Firebase] 跌倒事件已上傳");
   return FB_OK;
+}
+
+FirebaseStatus firebaseRegisterDevice() {
+  if (!firebaseReady || !WiFi.isConnected()) {
+    return FB_CONNECT_FAILED;
+  }
+
+  StaticJsonDocument<192> doc;
+  doc["pairingCode"] = PAIRING_CODE;
+  doc["firmware"]    = FIRMWARE_VERSION;
+
+  if (!writeJson(String(FIREBASE_PATH) + "/device", doc, false)) {
+    return FB_SEND_FAILED;
+  }
+  Serial.println("[Firebase] 裝置資訊已登記");
+  return FB_OK;
+}
+
+int firebaseFetchGeofences(GeofenceZone *zones, int maxZones) {
+  if (!firebaseReady || !WiFi.isConnected()) {
+    return -1;
+  }
+
+  String path = String(FIREBASE_PATH) + "/geofences";
+  if (!Firebase.get(firebaseData, path)) {
+    Serial.printf("[Firebase] 讀取圍欄失敗：%s\n", firebaseData.errorReason().c_str());
+    return -1;
+  }
+
+  // 節點不存在 = App 沒有啟用中的圍欄
+  if (firebaseData.dataType() != "json") {
+    return 0;
+  }
+
+  // 格式：{ "<圍欄文件ID>": { "lat": 25.03, "lng": 121.56, "radius": 500 }, ... }
+  StaticJsonDocument<1024> doc;
+  DeserializationError err = deserializeJson(doc, firebaseData.jsonString());
+  if (err) {
+    Serial.printf("[Firebase] 圍欄資料解析失敗：%s\n", err.c_str());
+    return -1;
+  }
+
+  int count = 0;
+  for (JsonPair kv : doc.as<JsonObject>()) {
+    if (count >= maxZones) break;
+    JsonObject z = kv.value().as<JsonObject>();
+    double lat = z["lat"] | 0.0;
+    double lng = z["lng"] | 0.0;
+    double radius = z["radius"] | 0.0;
+    if (radius <= 0.0 || lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) continue;
+    zones[count].lat = lat;
+    zones[count].lng = lng;
+    zones[count].radiusM = radius;
+    count++;
+  }
+  return count;
 }
 
 String firebaseStatusToString(FirebaseStatus status) {

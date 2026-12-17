@@ -35,7 +35,7 @@ bool fallDetectionInit();
 bool fallReadImuData(ImuData &data);
 
 // 取樣一次並執行跌倒偵測狀態機（閾值 + AI 兩階段）
-// 必須以 IMU_SAMPLE_INTERVAL_MS（50 Hz）的頻率呼叫，與模型訓練取樣率一致；
+// 由 sensorTask 以 IMU_SAMPLE_INTERVAL_MS（50 Hz）呼叫，與模型訓練取樣率一致；
 // 非阻塞，只有在確認流程結束當下回傳的 fallDetected 才可能為 true
 FallResult fallDetect();
 

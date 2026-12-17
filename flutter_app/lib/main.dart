@@ -1,4 +1,4 @@
-/// App 進入點 - Firebase 初始化、匿名登入、主題設定、路由註冊
+/// App 進入點：初始化 Firebase、匿名登入，設定主題與路由。
 library;
 
 import 'package:flutter/material.dart';
@@ -20,21 +20,18 @@ import 'screens/geofence_screen.dart';
 import 'screens/settings_screen.dart';
 
 Future<void> main() async {
-  // 確保 Flutter 綁定初始化完成
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 載入繁體中文日期格式
   await initializeDateFormatting('zh_TW');
 
-  // 初始化 Firebase
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // 匿名登入，並寫入 caregivers/{uid} = { elderIds: [ELDER_ID], ... }
+  // 匿名登入，第一次使用時用配對碼綁定長者（結果顯示在設定頁）
   await AuthService().signInAndRegister();
 
-  // 初始化通知服務（取得 FCM token 並寫入 caregivers/{uid}.fcmToken）
+  // 取得 FCM token 並寫入 caregivers/{uid}.fcmToken
   try {
     await NotificationService().initialize();
   } catch (e) {
@@ -54,7 +51,7 @@ class ElderCareApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       navigatorKey: NotificationService.navigatorKey,
 
-      // ==================== Material Design 3 主題 ====================
+      // 主題
       theme: ThemeData(
         useMaterial3: true,
         colorSchemeSeed: const Color(AppConfig.PRIMARY_COLOR),
@@ -66,7 +63,6 @@ class ElderCareApp extends StatelessWidget {
           bodyLarge: TextStyle(fontSize: 16),
           bodyMedium: TextStyle(fontSize: 14),
         ),
-        // 按鈕樣式
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
             shape: RoundedRectangleBorder(
@@ -82,7 +78,6 @@ class ElderCareApp extends StatelessWidget {
         ),
       ),
 
-      // 深色主題
       darkTheme: ThemeData(
         useMaterial3: true,
         colorSchemeSeed: const Color(AppConfig.PRIMARY_COLOR),
@@ -97,7 +92,7 @@ class ElderCareApp extends StatelessWidget {
 
       themeMode: ThemeMode.system,
 
-      // ==================== 路由設定 ====================
+      // 路由設定
       initialRoute: '/',
       routes: {
         '/': (context) => const HomeScreen(),
@@ -109,7 +104,6 @@ class ElderCareApp extends StatelessWidget {
         '/settings': (context) => const SettingsScreen(),
       },
 
-      // 未知路由處理
       onUnknownRoute: (settings) {
         return MaterialPageRoute(
           builder: (context) => Scaffold(

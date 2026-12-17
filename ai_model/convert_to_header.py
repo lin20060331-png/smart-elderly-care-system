@@ -1,9 +1,7 @@
 """
-TFLite 模型轉換工具 - 將 .tflite 檔案與標準化參數轉換為 C 語言標頭檔
+把 .tflite 模型和標準化參數轉成 C 標頭檔，讓 ESP32 直接編進韌體。
 
-用途：供 ESP32 等嵌入式系統直接將模型編譯進韌體
-
-使用方式（於 ai_model/ 目錄下執行，全部參數皆可省略）：
+在 ai_model/ 底下執行，參數都可以省略：
     python convert_to_header.py
     python convert_to_header.py fall_detection.tflite ../esp32/smart_care_system/fall_detection_model.h
     python convert_to_header.py fall_detection.tflite out.h --scaler scaler_params.npz
@@ -13,7 +11,7 @@ TFLite 模型轉換工具 - 將 .tflite 檔案與標準化參數轉換為 C 語�
     output_path  - 輸出的 .h 標頭檔（預設：esp32/smart_care_system/fall_detection_model.h）
     --scaler     - StandardScaler 參數檔（預設：ai_model/scaler_params.npz）
 
-產生的標頭檔內容（名稱固定，ESP32 端 fall_detection.cpp 依此名稱引用）：
+標頭檔內容（fall_detection.cpp 依這些名稱引用）：
     FALL_MODEL_WINDOW_SIZE / FALL_MODEL_NUM_AXES / FALL_MODEL_INPUT_SIZE  巨集
     const unsigned char fall_detection_model[]         TFLite 模型（float32）
     const unsigned int  fall_detection_model_len       模型位元組數
@@ -28,7 +26,7 @@ import sys
 
 import numpy as np
 
-# ===== 預設路徑（與 train_fall_detection.py 一致） =====
+# 預設路徑，跟 train_fall_detection.py 相同
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TFLITE_PATH = os.path.join(SCRIPT_DIR, "fall_detection.tflite")
 DEFAULT_SCALER_PATH = os.path.join(SCRIPT_DIR, "scaler_params.npz")
@@ -36,7 +34,7 @@ DEFAULT_HEADER_PATH = os.path.normpath(
     os.path.join(SCRIPT_DIR, "..", "esp32", "smart_care_system", "fall_detection_model.h")
 )
 
-# ===== 固定的 C 名稱（ESP32 韌體依賴這些名稱，請勿任意修改） =====
+# fall_detection.cpp 直接用這些名稱，不要改
 MODEL_VAR = "fall_detection_model"
 MEAN_VAR = "fall_detection_scaler_mean"
 STD_VAR = "fall_detection_scaler_std"
@@ -48,7 +46,6 @@ DEFAULT_NUM_AXES = 6
 
 
 def _format_float_array(values, per_line=6):
-    """將浮點數陣列格式化為 C 初始值（每行 per_line 個）"""
     lines = []
     for i in range(0, len(values), per_line):
         chunk = values[i : i + per_line]
@@ -75,7 +72,7 @@ def load_scaler(scaler_path):
         print(f"錯誤：標準化參數長度不符，期望 {expected}，實際 mean={mean.size}、std={std.size}")
         sys.exit(1)
 
-    # 避免除以零（StandardScaler 對零變異特徵的 scale 本就為 1，此處再保險一次）
+    # StandardScaler 遇到變異數 0 的特徵 scale 本來就是 1，這裡只是保險
     std = np.where(std == 0, 1.0, std).astype(np.float32)
     return mean, std, window_size, num_axes
 
@@ -83,20 +80,10 @@ def load_scaler(scaler_path):
 def convert_tflite_to_header(input_path=DEFAULT_TFLITE_PATH,
                              output_path=DEFAULT_HEADER_PATH,
                              scaler_path=DEFAULT_SCALER_PATH):
-    """
-    將 TFLite 模型與標準化參數轉換為 C 語言標頭檔
-
-    Args:
-        input_path:  .tflite 檔案路徑
-        output_path: .h 輸出檔案路徑
-        scaler_path: scaler_params.npz 路徑
-    """
-    # 檢查輸入檔案是否存在
     if not os.path.exists(input_path):
         print(f"錯誤：找不到輸入檔案 '{input_path}'")
         sys.exit(1)
 
-    # 讀取 TFLite 模型二進位數據
     with open(input_path, "rb") as f:
         model_bytes = f.read()
 
@@ -132,7 +119,7 @@ def convert_tflite_to_header(input_path=DEFAULT_TFLITE_PATH,
     lines.append(f"const unsigned int {MODEL_VAR}_len = {model_size};")
     lines.append(f"alignas(16) const unsigned char {MODEL_VAR}[] = {{")
 
-    # 將二進位數據轉換為十六進位格式，每行 12 個位元組
+    # 每行 12 bytes
     bytes_per_line = 12
     for i in range(0, model_size, bytes_per_line):
         chunk = model_bytes[i : i + bytes_per_line]
@@ -142,7 +129,6 @@ def convert_tflite_to_header(input_path=DEFAULT_TFLITE_PATH,
     lines.append("};")
     lines.append("")
 
-    # 標準化參數（Z-score）
     lines.append("// StandardScaler 平均值（每個特徵一個）")
     lines.append(f"const float {MEAN_VAR}[FALL_MODEL_INPUT_SIZE] = {{")
     lines.extend(_format_float_array(mean))
@@ -156,7 +142,7 @@ def convert_tflite_to_header(input_path=DEFAULT_TFLITE_PATH,
     lines.append(f"#endif  // {GUARD_NAME}")
     lines.append("")
 
-    # 寫入標頭檔（UTF-8，避免 Windows 預設編碼造成中文亂碼或錯誤）
+    # 指定 UTF-8，不然 Windows 預設編碼寫中文註解會出錯
     out_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(out_dir, exist_ok=True)
     with open(output_path, "w", encoding="utf-8", newline="\n") as f:

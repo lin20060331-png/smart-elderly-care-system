@@ -1,22 +1,18 @@
 /**
- * 智慧長者照護系統 - Firebase Cloud Functions
+ * 智慧長者照護系統 Cloud Functions
  *
- * 資料流程：
- *   ESP32 ──(Realtime Database，使用資料庫密鑰)──> Cloud Functions
- *     ──> 鏡像寫入 App 讀取的 Firestore 集合 + 建立警報文件 + FCM 推播給照護者
+ * ESP32 把資料寫進 Realtime Database，這邊負責轉存到 App 讀的 Firestore、
+ * 判斷要不要發警報，再用 FCM 推播給照護者。
+ *   onHealthDataCreate     /users/{elderId}/healthData/{pushId}  心率、血氧
+ *   onLocationWrite        /users/{elderId}/location             位置、電子圍欄
+ *   onFallEventCreate      /users/{elderId}/fallEvents/{pushId}  跌倒
+ *   scheduledReminderCheck 每 5 分鐘檢查 reminders
+ *   manualHealthCheck      App 手動查詢最新狀態
+ *   onGeofenceWrite        geofences 變動時同步到 RTDB，給 ESP32 下載
+ *   onBindRequestCreate    驗證配對碼後把長者加入照護者的 elderIds
  *
- * 觸發器：
- *   1. onHealthDataCreate   /users/{elderId}/healthData/{pushId}  (onCreate)
- *        → Firestore health_records + 心率 / 血氧門檻警報
- *   2. onLocationWrite      /users/{elderId}/location             (onWrite)
- *        → Firestore locations + 地理圍欄越界偵測（僅「圍欄內 → 圍欄外」時警報）
- *   3. onFallEventCreate    /users/{elderId}/fallEvents/{pushId}  (onCreate)
- *        → 嚴重等級 critical 的跌倒警報
- *   4. scheduledReminderCheck  每 5 分鐘檢查 Firestore reminders，推播提醒給照護者
- *   5. manualHealthCheck    Callable：照護者手動查詢最新健康狀態
- *
- * 注意：firebase-functions v6 的根模組預設為 v2 API，
- *       本檔使用 v1 API，因此必須從 "firebase-functions/v1" 匯入。
+ * firebase-functions v6 根模組預設是 v2 API，這裡用 v1 寫法，
+ * 所以要從 "firebase-functions/v1" 匯入。
  */
 
 const functions = require("firebase-functions/v1");
@@ -29,9 +25,8 @@ const firestore = admin.firestore();
 const messaging = admin.messaging();
 const { Timestamp, FieldValue } = admin.firestore;
 
-// ===== 常數設定（與 ESP32、App 統一）=====
-
-// 心率正常範圍 50–120 bpm，低於 50 或高於 120 即警報
+// 門檻值要跟 ESP32 config.h、App app_config.dart 一致
+// 心率正常範圍 50–120 bpm
 const HEART_RATE_MIN = 50;
 const HEART_RATE_MAX = 120;
 // 血氧低於 90% 即警報
@@ -63,6 +58,7 @@ const COL = {
   GEOFENCES: "geofences",
   REMINDERS: "reminders",
   CAREGIVERS: "caregivers",
+  BIND_REQUESTS: "bindRequests",
 };
 
 // 提醒排程檢查間隔與回溯視窗
@@ -70,8 +66,6 @@ const REMINDER_CHECK_MINUTES = 5;
 const REMINDER_LOOKBACK_MS = 10 * 60 * 1000;
 // 台灣時區固定 UTC+8（無日光節約時間）
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
-
-// ===== 輔助函數 =====
 
 /**
  * 取得事件時間（epoch 毫秒）。
@@ -91,9 +85,7 @@ function resolveTimestampMs(data) {
   return now;
 }
 
-/**
- * 判斷是否為有效經緯度
- */
+// (0, 0) 視為 GPS 沒定位到
 function isValidCoord(lat, lng) {
   return typeof lat === "number" && typeof lng === "number" &&
     Number.isFinite(lat) && Number.isFinite(lng) &&
@@ -101,18 +93,12 @@ function isValidCoord(lat, lng) {
     !(lat === 0 && lng === 0);
 }
 
-/**
- * 轉為數字，無效時回傳預設值
- */
 function toNumber(value, fallback) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-/**
- * 計算兩個 GPS 座標之間的距離（Haversine 公式）
- * @returns {number} 距離（公尺）
- */
+// Haversine 公式，回傳公尺
 function haversineDistance(lat1, lon1, lat2, lon2) {
   const R = 6371000; // 地球半徑（公尺）
   const toRad = (deg) => (deg * Math.PI) / 180;
@@ -246,7 +232,7 @@ async function raiseAlert(elderId, { type, severity, title, message, latitude, l
   return ref.id;
 }
 
-// ===== 1. 健康數據：鏡像 + 門檻警報 =====
+// 1. 健康數據：鏡像 + 門檻警報
 
 exports.onHealthDataCreate = functions.database
   .ref("/users/{elderId}/healthData/{pushId}")
@@ -307,7 +293,7 @@ exports.onHealthDataCreate = functions.database
     return null;
   });
 
-// ===== 2. 位置更新：鏡像 + 地理圍欄越界偵測 =====
+// 2. 位置更新：鏡像 + 地理圍欄越界偵測
 
 exports.onLocationWrite = functions.database
   .ref("/users/{elderId}/location")
@@ -394,7 +380,7 @@ exports.onLocationWrite = functions.database
     return null;
   });
 
-// ===== 3. 跌倒事件 =====
+// 3. 跌倒事件
 
 exports.onFallEventCreate = functions.database
   .ref("/users/{elderId}/fallEvents/{pushId}")
@@ -433,11 +419,9 @@ exports.onFallEventCreate = functions.database
     return null;
   });
 
-// ===== 4. 定時提醒檢查（Firestore reminders）=====
+// 4. 定時提醒檢查（Firestore reminders）
 
-/**
- * 將 epoch 毫秒轉為台灣時間的各欄位
- */
+// epoch 毫秒 -> 台灣時間的時分、星期、日期
 function taipeiParts(ms) {
   const d = new Date(ms + TAIPEI_OFFSET_MS);
   return {
@@ -447,15 +431,13 @@ function taipeiParts(ms) {
   };
 }
 
-/**
- * 判斷週期性提醒在 (fromMs, nowMs] 視窗內是否到期
- */
+// 週期性提醒在 (fromMs, nowMs] 之間是否到期
 function isRecurringDue(reminder, fromMs, nowMs) {
   const schedMs = reminder.scheduledTime.toMillis();
   if (schedMs > nowMs) return false; // 尚未開始
 
   const sched = taipeiParts(schedMs);
-  // 逐分鐘檢查視窗（視窗最多 10 分鐘，成本低）
+  // 視窗最多 10 分鐘，逐分鐘比對就好
   for (let t = nowMs; t > fromMs; t -= 60 * 1000) {
     const cur = taipeiParts(t);
     if (cur.minuteOfDay !== sched.minuteOfDay) continue;
@@ -533,7 +515,7 @@ exports.scheduledReminderCheck = functions.pubsub
     return null;
   });
 
-// ===== 5. Callable：手動健康狀態檢查 =====
+// 5. Callable：手動健康狀態檢查
 
 exports.manualHealthCheck = functions.https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -577,3 +559,101 @@ exports.manualHealthCheck = functions.https.onCall(async (data, context) => {
     checkedAt: new Date().toISOString(),
   };
 });
+
+// 6. 電子圍欄同步：Firestore geofences → RTDB /users/{elderId}/geofences（給 ESP32 下載）
+
+exports.onGeofenceWrite = functions.firestore
+  .document(`${COL.GEOFENCES}/{fenceId}`)
+  .onWrite(async (change) => {
+    const before = change.before.exists ? change.before.data() : {};
+    const after = change.after.exists ? change.after.data() : {};
+
+    // userId 改變時，新舊兩位長者都要重新同步
+    const elderIds = new Set(
+      [before.userId, after.userId].filter((id) => typeof id === "string" && id.length > 0)
+    );
+
+    for (const elderId of elderIds) {
+      const snap = await firestore
+        .collection(COL.GEOFENCES)
+        .where("userId", "==", elderId)
+        .where("isActive", "==", true)
+        .get();
+
+      const zones = {};
+      snap.forEach((doc) => {
+        const f = doc.data();
+        const lat = toNumber(f.centerLatitude, NaN);
+        const lng = toNumber(f.centerLongitude, NaN);
+        const radius = toNumber(f.radiusMeters, 0);
+        if (!isValidCoord(lat, lng) || radius <= 0) return;
+        zones[doc.id] = { lat, lng, radius };
+      });
+
+      await rtdb
+        .ref(`users/${elderId}/geofences`)
+        .set(Object.keys(zones).length > 0 ? zones : null);
+      console.log(`長者 ${elderId} 圍欄已同步：${Object.keys(zones).length} 個`);
+    }
+    return null;
+  });
+
+// 7. 照護者綁定：App 建立 bindRequests/{uid}，配對碼與裝置登記的相同才加入 elderIds
+//    裝置開機時會把 config.h 的 PAIRING_CODE 寫到 RTDB /users/{elderId}/device/pairingCode
+
+const BIND_MAX_FAILS = 5;                 // 同一位長者在時間窗內最多失敗次數
+const BIND_FAIL_WINDOW_MS = 10 * 60 * 1000; // 10 分鐘
+
+function sameCode(a, b) {
+  const crypto = require("crypto");
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+exports.onBindRequestCreate = functions.firestore
+  .document(`${COL.BIND_REQUESTS}/{uid}`)
+  .onCreate(async (snap, context) => {
+    const uid = context.params.uid;
+    const { elderId, pairingCode } = snap.data() || {};
+
+    const reject = (reason) => snap.ref.update({
+      status: "rejected",
+      reason,
+      pairingCode: FieldValue.delete(),
+    });
+
+    if (typeof elderId !== "string" || !elderId || typeof pairingCode !== "string" || !pairingCode) {
+      return reject("資料格式錯誤");
+    }
+
+    // 失敗太多次先擋掉，避免被猜配對碼
+    const attemptsRef = rtdb.ref(`bindAttempts/${elderId}`);
+    const attempts = (await attemptsRef.once("value")).val() || {};
+    const nowMs = Date.now();
+    const inWindow = attempts.windowStart && nowMs - attempts.windowStart < BIND_FAIL_WINDOW_MS;
+    if (inWindow && attempts.fails >= BIND_MAX_FAILS) {
+      return reject("嘗試次數過多，請 10 分鐘後再試");
+    }
+
+    const deviceCode = (await rtdb.ref(`users/${elderId}/device/pairingCode`).once("value")).val();
+    if (!deviceCode || !sameCode(deviceCode, pairingCode)) {
+      await attemptsRef.transaction((cur) => {
+        const c = cur || {};
+        if (!c.windowStart || Date.now() - c.windowStart >= BIND_FAIL_WINDOW_MS) {
+          return { windowStart: Date.now(), fails: 1 };
+        }
+        return { windowStart: c.windowStart, fails: (c.fails || 0) + 1 };
+      });
+      return reject(deviceCode ? "配對碼錯誤" : "找不到這位長者的裝置，請先讓裝置開機連上網路");
+    }
+
+    await firestore.collection(COL.CAREGIVERS).doc(uid).set({
+      elderIds: FieldValue.arrayUnion(elderId),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await attemptsRef.remove();
+    await snap.ref.delete(); // 綁定完成，不保留配對碼
+    console.log(`照護者 ${uid} 已綁定長者 ${elderId}`);
+    return null;
+  });

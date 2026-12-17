@@ -1,4 +1,4 @@
-/// 健康資料頁面 - 以圖表呈現心率、血氧、步數的歷史趨勢
+/// 健康資料頁：心率、血氧、步數的歷史趨勢圖
 library;
 
 import 'dart:async';
@@ -36,16 +36,13 @@ class _HealthScreenState extends State<HealthScreen>
     _loadData();
   }
 
-  /// 載入健康資料
   Future<void> _loadData() async {
-    // 監聽最新資料
     _latestSub = _firebaseService
         .streamLatestHealthData(AppConfig.ELDER_ID)
         .listen((data) {
       if (mounted) setState(() => _latestData = data);
     }, onError: (e) => debugPrint('健康資料監聽失敗: $e'));
 
-    // 載入歷史資料
     await _loadHistory();
   }
 
@@ -144,7 +141,6 @@ class _HealthScreenState extends State<HealthScreen>
     );
   }
 
-  /// 頂部即時資料列
   Widget _buildCurrentDataBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -175,7 +171,6 @@ class _HealthScreenState extends State<HealthScreen>
     );
   }
 
-  /// 時間範圍選擇器
   Widget _buildTimeRangeSelector() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -204,7 +199,6 @@ class _HealthScreenState extends State<HealthScreen>
     );
   }
 
-  /// 建立圖表
   Widget _buildChartView({
     required double Function(HealthData) dataExtractor,
     required Color color,
@@ -227,7 +221,6 @@ class _HealthScreenState extends State<HealthScreen>
       );
     }
 
-    // 擷取資料點
     final spots = <FlSpot>[];
     for (var i = 0; i < _historyData.length; i++) {
       spots.add(FlSpot(i.toDouble(), dataExtractor(_historyData[i])));

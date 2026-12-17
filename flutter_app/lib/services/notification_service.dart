@@ -1,4 +1,4 @@
-/// 通知服務 - 本機通知與 FCM 推播處理
+/// 本機通知與 FCM 推播
 library;
 
 import 'package:flutter/material.dart';
@@ -9,7 +9,6 @@ import 'auth_service.dart';
 import 'firebase_service.dart';
 
 class NotificationService {
-  // 單例模式
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
@@ -24,7 +23,6 @@ class NotificationService {
 
   /// 初始化通知服務（須在 Firebase 初始化與匿名登入之後呼叫）
   Future<void> initialize() async {
-    // 初始化本機通知
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     const iosSettings = DarwinInitializationSettings(
@@ -42,13 +40,11 @@ class NotificationService {
       onDidReceiveNotificationResponse: _onNotificationTap,
     );
 
-    // 建立通知頻道（Android）
     await _createNotificationChannels();
 
     // 請求推播權限並註冊 FCM token
     await _requestPermissionsAndRegisterToken();
 
-    // 設定 FCM 訊息處理
     await _configureFirebaseMessaging();
   }
 
@@ -161,7 +157,6 @@ class NotificationService {
     }
   }
 
-  /// 點選本機通知的回呼
   void _onNotificationTap(NotificationResponse response) {
     switch (response.payload) {
       case 'reminder':
@@ -179,7 +174,7 @@ class NotificationService {
     navigatorKey.currentState?.pushNamed('/alerts');
   }
 
-  // ==================== 公開方法：發送各類通知 ====================
+  // 各類通知
 
   /// 發送緊急警報通知（跌倒、SOS 等）
   Future<void> showAlertNotification({
@@ -218,7 +213,6 @@ class NotificationService {
     );
   }
 
-  /// 發送用藥提醒通知
   Future<void> showReminderNotification({
     required int id,
     required String title,
@@ -249,7 +243,6 @@ class NotificationService {
         payload: payload ?? 'reminder');
   }
 
-  /// 發送健康異常通知
   Future<void> showHealthNotification({
     required String title,
     required String body,
@@ -283,12 +276,10 @@ class NotificationService {
     );
   }
 
-  /// 取消指定通知
   Future<void> cancelNotification(int id) async {
     await _localNotifications.cancel(id);
   }
 
-  /// 取消所有通知
   Future<void> cancelAllNotifications() async {
     await _localNotifications.cancelAll();
   }

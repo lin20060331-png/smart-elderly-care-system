@@ -1,15 +1,12 @@
-/// 本機定位服務 - 僅取得「照護者手機本身」的位置
+/// 取得照護者手機本身的位置
 ///
-/// 注意：長者位置來自 ESP32 GPS（Firestore `locations`），
-/// 地理圍欄越界判斷也由 Cloud Functions 依 ESP32 位置執行。
-/// 此服務只用於地圖上的「我的位置」以及以本機位置設定圍欄中心，
-/// 不會上傳位置，也不會產生任何警報。
+/// 長者的位置是 ESP32 GPS 傳上來的（Firestore `locations`），圍欄判斷也在 Cloud Functions。
+/// 這裡只用在地圖上的「我的位置」和用手機位置設定圍欄中心，不會上傳，也不會產生警報。
 library;
 
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
-  // 單例模式
   static final LocationService _instance = LocationService._internal();
   factory LocationService() => _instance;
   LocationService._internal();

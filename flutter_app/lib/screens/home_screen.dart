@@ -1,4 +1,4 @@
-/// 首頁儀表板 - 長者健康資料概覽、快捷入口、即時狀態
+/// 首頁：長者目前狀態、快捷入口、今日提醒
 library;
 
 import 'dart:async';
@@ -39,14 +39,12 @@ class _HomeScreenState extends State<HomeScreen> {
     _healthSub?.cancel();
     _alertCountSub?.cancel();
 
-    // 監聽長者最新健康資料
     _healthSub = _firebaseService
         .streamLatestHealthData(AppConfig.ELDER_ID)
         .listen((data) {
       if (mounted) setState(() => _latestHealth = data);
     }, onError: (e) => debugPrint('健康資料監聽失敗: $e'));
 
-    // 監聽未讀警報數
     _alertCountSub = _firebaseService
         .streamUnreadAlertCount(AppConfig.ELDER_ID)
         .listen((count) {
@@ -175,7 +173,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 依時段回傳問候語
   String _getGreeting(DateTime now) {
     final hour = now.hour;
     if (hour < 6) return '夜深了，請注意休息';
@@ -184,7 +181,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return '晚安';
   }
 
-  /// 緊急求助按鈕
   Widget _buildSosButton(BuildContext context) {
     return SizedBox(
       width: double.infinity,
@@ -268,7 +264,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// 健康資料方格
   Widget _buildHealthGrid() {
     final health = _latestHealth;
     return GridView.count(
@@ -321,7 +316,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 快捷功能按鈕
   Widget _buildQuickActions(BuildContext context) {
     final actions = [
       _QuickAction('即時定位', Icons.location_on, Colors.green, '/map'),
@@ -366,7 +360,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 今日提醒清單
   Widget _buildTodayReminders() {
     return StreamBuilder<List<Reminder>>(
       stream: _remindersStream,
@@ -434,7 +427,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// 快捷功能資料類別
 class _QuickAction {
   final String label;
   final IconData icon;

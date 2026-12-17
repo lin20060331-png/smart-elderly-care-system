@@ -18,7 +18,8 @@ static HardwareSerial gpsSerial(2);
 static GpsData lastValidData = {0.0, 0.0, 0.0, 0.0, 0, false};
 
 void gpsInit() {
-  // 初始化 GPS 序列埠，指定 RX/TX 引腳
+  // 預設接收緩衝只有 256 bytes，加大避免 NMEA 資料溢位（必須在 begin() 之前設定）
+  gpsSerial.setRxBufferSize(1024);
   gpsSerial.begin(GPS_BAUD_RATE, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
   Serial.println("[GPS] 模組初始化完成，等待衛星訊號...");
 }
