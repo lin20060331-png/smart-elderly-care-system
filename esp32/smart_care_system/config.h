@@ -58,7 +58,7 @@
 // FIREBASE_HOST 只填網域，不要 https:// 也不要結尾的 /，例如：
 //   your-project-default-rtdb.asia-southeast1.firebasedatabase.app
 // FIREBASE_AUTH：Firebase Console → 專案設定 → 服務帳戶 → 資料庫密鑰
-#define FIREBASE_HOST "your-project-default-rtdb.asia-southeast1.firebasedatabase.app"
+#define FIREBASE_HOST "smartcaresystem-d817d-default-rtdb.asia-southeast1.firebasedatabase.app"
 #define FIREBASE_AUTH "YOUR_FIREBASE_DATABASE_SECRET"
 #define FIREBASE_PATH "/users/" USER_ID
 

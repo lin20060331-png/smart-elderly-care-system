@@ -37,3 +37,4 @@ esp32/**/build/
 Thumbs.db
 .vscode/
 .idea/
+flutter_app/lib/firebase_options.dart
