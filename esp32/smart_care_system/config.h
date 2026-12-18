@@ -29,7 +29,7 @@
 // 關掉時，原本要上傳 Firebase / 發送 LINE 的內容會印在序列埠，方便先檢查資料
 #define ENABLE_WIFI     0   // WiFi 與 NTP 校時（下面兩項需要它）
 #define ENABLE_FIREBASE 0   // 上傳到 Firebase Realtime Database
-#define ENABLE_LINE     0   // LINE Messaging API 推播
+#define ENABLE_LINE     0   // ESP32 直接發 LINE。LINE 已改由雲端函式發，保持 0，否則會收到兩次
 
 // --- 除錯 ---
 #define DEBUG_PRINT_SENSORS 1      // 每秒把感測器讀數印在序列埠

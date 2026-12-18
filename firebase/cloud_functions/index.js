@@ -5,7 +5,8 @@
  * 判斷要不要發警報，再用 FCM 推播給照護者。
  *   onHealthDataCreate     /users/{elderId}/healthData/{pushId}  心率、血氧
  *   onLocationWrite        /users/{elderId}/location             位置、電子圍欄
- *   onFallEventCreate      /users/{elderId}/fallEvents/{pushId}  跌倒
+ *   onFallEventCreate      /users/{elderId}/fallEvents/{pushId}  跌倒（App 推播＋LINE）
+ *   onSosEventCreate       /users/{elderId}/sosEvents/{pushId}   緊急按鈕（App 推播＋LINE）
  *   scheduledReminderCheck 每 5 分鐘檢查 reminders
  *   manualHealthCheck      App 手動查詢最新狀態
  *   onGeofenceWrite        geofences 變動時同步到 RTDB，給 ESP32 下載
@@ -37,6 +38,7 @@ const ALERT_THROTTLE_MS = 5 * 60 * 1000;
 // 警報類型（必須與 App 的 AlertType enum 名稱完全一致）
 const ALERT_TYPE = {
   FALL: "fall",
+  SOS: "sos",
   GEOFENCE_EXIT: "geofenceExit",
   ABNORMAL_HEART_RATE: "abnormalHeartRate",
   LOW_SPO2: "lowSpO2",
@@ -113,13 +115,13 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
 
 /**
  * 警報節流：同一長者、同一類型 5 分鐘內最多一次。
- * 跌倒（fall）屬緊急事件，不做節流，每次都通知。
+ * 跌倒（fall）和緊急按鈕（sos）屬緊急事件，不做節流，每次都通知。
  * 使用 RTDB transaction 確保並發觸發時只有一個能通過。
  * 上次警報時間存於 /alertThrottle/{elderId}/{type}（epoch 毫秒）。
  * @returns {Promise<boolean>} true 表示可以發出警報
  */
 async function acquireAlertSlot(elderId, type) {
-  if (type === "fall") return true;
+  if (type === ALERT_TYPE.FALL || type === ALERT_TYPE.SOS) return true;
   const ref = rtdb.ref(`alertThrottle/${elderId}/${type}`);
   const now = Date.now();
   const result = await ref.transaction((last) => {
@@ -230,6 +232,66 @@ async function raiseAlert(elderId, { type, severity, title, message, latitude, l
   });
 
   return ref.id;
+}
+
+// LINE Messaging API 推播
+//
+// token 不寫在程式碼裡，而是存在 Firebase 的雲端密鑰（Secret Manager）：
+//   firebase functions:secrets:set LINE_CHANNEL_ACCESS_TOKEN
+// 有用到 LINE 的函式要在 runWith({ secrets: LINE_SECRETS }) 宣告，部署後才讀得到。
+//
+// 發給誰：
+//   預設「廣播」給所有加官方帳號好友的人（家屬加好友就會收到）。
+//   若在 cloud_functions/.env 設定 LINE_TARGET_ID=U...，就只推播給那個人。
+const LINE_SECRETS = ["LINE_CHANNEL_ACCESS_TOKEN"];
+const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
+const LINE_BROADCAST_URL = "https://api.line.me/v2/bot/message/broadcast";
+
+// epoch 毫秒 -> 台灣時間字串，例如 2026-12-18 16:15:46
+function formatTaipeiTime(ms) {
+  const d = new Date(ms + TAIPEI_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ` +
+    `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}
+
+/**
+ * 發一則 LINE 文字訊息（有 LINE_TARGET_ID 就推播給他，否則廣播給所有好友）。
+ * 沒設定 token 時只記錄、不報錯，
+ * 這樣就算還沒建 LINE 頻道，App 推播也照常運作。
+ * 不會丟出例外。
+ * @returns {Promise<boolean>} true 表示 LINE 回應成功
+ */
+async function sendLineMessage(text) {
+  const token = (process.env.LINE_CHANNEL_ACCESS_TOKEN || "").trim();
+  const to = (process.env.LINE_TARGET_ID || "").trim();
+  if (!token) {
+    console.log("未設定 LINE token，略過 LINE 推播");
+    return false;
+  }
+  const messages = [{ type: "text", text: text.slice(0, 5000) }];
+  const url = to ? LINE_PUSH_URL : LINE_BROADCAST_URL;
+  const payload = to ? { to, messages } : { messages };
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      // 401：token 錯誤；400：收訊對象錯誤或對方沒加好友；429：超過每月免費則數
+      console.error(`LINE 推播失敗：HTTP ${res.status} ${await res.text()}`);
+      return false;
+    }
+    console.log(`LINE ${to ? "推播" : "廣播"}成功`);
+    return true;
+  } catch (error) {
+    console.error("LINE 推播發生錯誤：", error);
+    return false;
+  }
 }
 
 // 1. 健康數據：鏡像 + 門檻警報
@@ -382,8 +444,9 @@ exports.onLocationWrite = functions.database
 
 // 3. 跌倒事件
 
-exports.onFallEventCreate = functions.database
-  .ref("/users/{elderId}/fallEvents/{pushId}")
+exports.onFallEventCreate = functions
+  .runWith({ secrets: LINE_SECRETS })
+  .database.ref("/users/{elderId}/fallEvents/{pushId}")
   .onCreate(async (snapshot, context) => {
     const elderId = context.params.elderId;
     const data = snapshot.val() || {};
@@ -406,15 +469,62 @@ exports.onFallEventCreate = functions.database
       message += `，信心度 ${Math.round(confidence * (confidence <= 1 ? 100 : 1))}%`;
     }
 
-    await raiseAlert(elderId, {
-      type: ALERT_TYPE.FALL,
-      severity: SEVERITY.CRITICAL,
-      title: "跌倒警報",
-      message,
-      latitude: hasCoord ? lat : null,
-      longitude: hasCoord ? lng : null,
-      createdAtMs: tsMs,
-    });
+    // LINE 和 App 警報同時進行，Firestore 出錯也不會擋住 LINE
+    const linePromise = sendLineMessage(
+      `⚠️【跌倒警報】長者 ${elderId}\n${message}\n時間：${formatTaipeiTime(tsMs)}`);
+
+    try {
+      await raiseAlert(elderId, {
+        type: ALERT_TYPE.FALL,
+        severity: SEVERITY.CRITICAL,
+        title: "跌倒警報",
+        message,
+        latitude: hasCoord ? lat : null,
+        longitude: hasCoord ? lng : null,
+        createdAtMs: tsMs,
+      });
+    } finally {
+      await linePromise;
+    }
+
+    return null;
+  });
+
+// 3-1. 緊急按鈕（長者自己按下 SOS）
+
+exports.onSosEventCreate = functions
+  .runWith({ secrets: LINE_SECRETS })
+  .database.ref("/users/{elderId}/sosEvents/{pushId}")
+  .onCreate(async (snapshot, context) => {
+    const elderId = context.params.elderId;
+    const data = snapshot.val() || {};
+    const tsMs = resolveTimestampMs(data);
+
+    const lat = toNumber(data.latitude, NaN);
+    const lng = toNumber(data.longitude, NaN);
+    const hasCoord = data.gpsValid !== false && isValidCoord(lat, lng);
+
+    console.log(`長者 ${elderId} 按下緊急按鈕：${context.params.pushId}`);
+
+    let message = "長者按下緊急求救按鈕，請立即聯絡或前往確認！";
+    message += hasCoord ? `位置：${lat.toFixed(5)}, ${lng.toFixed(5)}` : "（目前無 GPS 定位）";
+
+    const linePromise = sendLineMessage(
+      `🆘【緊急求救】長者 ${elderId}\n${message}\n時間：${formatTaipeiTime(tsMs)}`);
+
+    try {
+      await raiseAlert(elderId, {
+        type: ALERT_TYPE.SOS,
+        severity: SEVERITY.CRITICAL,
+        title: "緊急求救",
+        message,
+        latitude: hasCoord ? lat : null,
+        longitude: hasCoord ? lng : null,
+        createdAtMs: tsMs,
+      });
+    } finally {
+      await linePromise;
+    }
 
     return null;
   });
