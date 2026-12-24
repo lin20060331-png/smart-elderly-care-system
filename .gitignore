@@ -32,6 +32,9 @@ ai_model/*.keras
 # ---- Arduino / ESP32 build output ----
 esp32/**/build/
 
+# WiFi / Firebase credentials for the device
+esp32/**/secrets.h
+
 # ---- OS / editor ----
 .DS_Store
 Thumbs.db

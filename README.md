@@ -102,7 +102,7 @@ smart-elderly-care-system/
 
 ### 2.1 安全性
 
-- **金鑰與密碼**：`config.h` 的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_CHANNEL_ACCESS_TOKEN`、`PAIRING_CODE` 和 `app_config.dart` 的 `GOOGLE_MAPS_API_KEY`、`ELDER_PAIRING_CODE` 在 repo 裡都是佔位字串，燒錄或建置前換成自己的值，真正的值不要 commit。
+- **金鑰與密碼**：裝置的帳號密碼寫在 `secrets.h`（`.gitignore` 已排除）。`config.h` 的 `WIFI_PASSWORD`、`FIREBASE_AUTH`、`LINE_CHANNEL_ACCESS_TOKEN`、`PAIRING_CODE` 和 `app_config.dart` 的 `GOOGLE_MAPS_API_KEY`、`ELDER_PAIRING_CODE` 在 repo 裡都是佔位字串，燒錄或建置前換成自己的值，真正的值不要 commit。
 - **Firebase Database Secret**：裝置用 Database Secret 寫入 Realtime Database，這把密鑰可以讀寫整個資料庫，只放在裝置的 `config.h`，不要外流。
 - **HTTPS**：ESP32 連 Firebase 與 LINE 時會用內建的根憑證（GTS Root R1、DigiCert Global Root G3）驗證伺服器（`network.cpp`）。
 - **照護者綁定**：App 匿名登入後，用長者 ID 和裝置的配對碼申請綁定，由 Cloud Functions 比對裝置登記的配對碼，正確才把長者加入 `caregivers/{uid}.elderIds`；App 不能自己改 `elderIds`。同一位長者 10 分鐘內配對碼錯誤 5 次就會暫時鎖住。
@@ -335,24 +335,32 @@ firebase --version
 建議一步一步打開：先全部網路功能關閉，確認序列埠有感測器資料；再開 WiFi、Firebase，最後開 LINE。
 網路功能關閉時，原本要上傳和發送的內容會印在序列埠，可以先檢查資料對不對。
 
-用到網路功能時，再填入以下欄位：
+用到網路功能時，在同一個資料夾建立 `secrets.h` 寫自己的帳號密碼。`.gitignore` 已排除這個檔案，不會上傳到 GitHub；有寫的項目會優先於 `config.h`：
 
 ```cpp
-// 長者 ID 與配對碼（配對碼要和 App 的 ELDER_PAIRING_CODE 相同）
-#define USER_ID "U001"
-#define PAIRING_CODE "自己設定的配對碼"
+// secrets.h
+#define ENABLE_WIFI     1
+#define ENABLE_FIREBASE 1
 
-// WiFi 設定
+// WiFi 設定（只支援 2.4 GHz）
 #define WIFI_SSID "你的WiFi名稱"
 #define WIFI_PASSWORD "你的WiFi密碼"
 
-// Firebase 設定（只填網域，不要 https:// 也不要結尾的 /）
-#define FIREBASE_HOST "your-project-default-rtdb.asia-southeast1.firebasedatabase.app"
-#define FIREBASE_AUTH "你的Firebase資料庫密碼"
+// Firebase 資料庫密鑰
+#define FIREBASE_AUTH "你的Firebase資料庫密鑰"
 
-// LINE Messaging API 設定
-#define LINE_CHANNEL_ACCESS_TOKEN "你的Channel_access_token"
-#define LINE_TARGET_ID "接收通知的User_ID或Group_ID"
+// 配對碼（要和 App 的 ELDER_PAIRING_CODE 相同）
+#define PAIRING_CODE "自己設定的配對碼"
+```
+
+其他設定留在 `config.h`：
+
+```cpp
+// 長者 ID
+#define USER_ID "U001"
+
+// Firebase 網域（不要 https:// 也不要結尾的 /）
+#define FIREBASE_HOST "your-project-default-rtdb.asia-southeast1.firebasedatabase.app"
 
 // 預設圍欄（開機後還沒從 Firebase 下載到 App 設定的圍欄前使用）
 #define GEOFENCE_CENTER_LAT 25.0330    // 緯度
@@ -362,7 +370,7 @@ firebase --version
 
 ### 5.3 app_config.dart 設定（Flutter）
 
-開啟 `flutter_app/lib/config/app_config.dart`，填入 Google Maps API 金鑰、長者 ID 和配對碼（`ELDER_ID`、`ELDER_PAIRING_CODE` 要和 `config.h` 的 `USER_ID`、`PAIRING_CODE` 相同）：
+開啟 `flutter_app/lib/config/app_config.dart`，填入 Google Maps API 金鑰、長者 ID 和配對碼（`ELDER_ID`、`ELDER_PAIRING_CODE` 要和裝置的 `USER_ID`、`PAIRING_CODE` 相同）：
 
 ```dart
 static const String ELDER_ID = 'U001';

@@ -9,6 +9,12 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+// 自己的 WiFi、Firebase 密鑰寫在同資料夾的 secrets.h（.gitignore 已排除，不會上傳到 GitHub）。
+// secrets.h 有定義的項目會優先，沒有的才用下面的預設值。
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+
 // =====================================================================
 // 1. 功能開關（1 = 開，0 = 關）
 //    關掉的功能不會編譯進去，也不用安裝它的函式庫，程式會比較小。
@@ -27,8 +33,12 @@
 
 // --- 網路 ---
 // 關掉時，原本要上傳 Firebase / 發送 LINE 的內容會印在序列埠，方便先檢查資料
+#ifndef ENABLE_WIFI
 #define ENABLE_WIFI     0   // WiFi 與 NTP 校時（下面兩項需要它）
+#endif
+#ifndef ENABLE_FIREBASE
 #define ENABLE_FIREBASE 0   // 上傳到 Firebase Realtime Database
+#endif
 #define ENABLE_LINE     0   // ESP32 直接發 LINE。LINE 已改由雲端函式發，保持 0，否則會收到兩次
 
 // --- 除錯 ---
@@ -41,16 +51,20 @@
 // =====================================================================
 #define USER_ID "U001"
 // 配對碼：照護者在 App 綁定這位長者時要輸入同一組碼（app_config.dart 的 ELDER_PAIRING_CODE）
+#ifndef PAIRING_CODE
 #define PAIRING_CODE "YOUR_PAIRING_CODE"
+#endif
 #define FIRMWARE_VERSION "2.0"
 
 // =====================================================================
-// 3. 網路與帳號（真正的值不要 commit 到 GitHub）
+// 3. 網路與帳號（真正的值寫在 secrets.h，不要寫在這裡）
 // =====================================================================
 
 // WiFi（ESP32 只支援 2.4 GHz）
+#ifndef WIFI_SSID
 #define WIFI_SSID "YOUR_WIFI_SSID"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+#endif
 #define WIFI_CONNECT_TIMEOUT_MS 15000    // 開機時最多等多久
 #define WIFI_RECONNECT_INTERVAL_MS 30000 // 斷線後多久重試一次
 
@@ -59,12 +73,16 @@
 //   your-project-default-rtdb.asia-southeast1.firebasedatabase.app
 // FIREBASE_AUTH：Firebase Console → 專案設定 → 服務帳戶 → 資料庫密鑰
 #define FIREBASE_HOST "smartcaresystem-d817d-default-rtdb.asia-southeast1.firebasedatabase.app"
+#ifndef FIREBASE_AUTH
 #define FIREBASE_AUTH "YOUR_FIREBASE_DATABASE_SECRET"
+#endif
 #define FIREBASE_PATH "/users/" USER_ID
 
 // LINE Messaging API（LINE Developers Console 的 Messaging API 頻道）
+#ifndef LINE_CHANNEL_ACCESS_TOKEN
 #define LINE_CHANNEL_ACCESS_TOKEN "YOUR_LINE_CHANNEL_ACCESS_TOKEN"
 #define LINE_TARGET_ID "YOUR_LINE_USER_OR_GROUP_ID" // 接收者 userId（U 開頭）或 groupId
+#endif
 #define LINE_PUSH_URL "https://api.line.me/v2/bot/message/push"
 #define ALERT_THROTTLE_MS 300000UL       // 健康、圍欄警報同類型最短間隔（5 分鐘）
 
@@ -89,7 +107,8 @@
 #define BUTTON_PIN 27        // 按鈕一腳接 GPIO27、一腳接 GND（使用內建上拉電阻）
 #define BUZZER_PIN 26        // 蜂鳴器 + 接 GPIO26、- 接 GND
 #define LED_PIN 25           // LED 經 220Ω 電阻接 GPIO25、另一腳接 GND
-#define BUZZER_ACTIVE_LEVEL HIGH
+#define BUZZER_PASSIVE 1      // 1 = 無源蜂鳴器（Wokwi 的就是），用 tone() 發聲；0 = 有源蜂鳴器，通電就響
+#define BUZZER_ACTIVE_LEVEL HIGH // 只有有源蜂鳴器會用到
 #define LED_ACTIVE_LEVEL HIGH
 
 // GPS（NEO-6M）
@@ -131,6 +150,10 @@
 #define FALL_CANCEL_WINDOW_MS 15000     // 偵測到跌倒後倒數 15 秒，期間按一下可取消
 #define FALL_CANCEL_GRACE_MS 5000       // 取消後 5 秒內不再偵測（避免起身的動作又觸發）
 #define ALARM_AUTO_STOP_MS 60000UL      // 警報響 60 秒後自動停止（按一下也可停止）
+// 警報叫聲：高低音交替（頻率只對無源蜂鳴器有作用，有源蜂鳴器會持續響）
+#define BUZZER_HIGH_HZ 2500
+#define BUZZER_LOW_HZ 2000              // 開機的嗶聲也用這個
+#define BUZZER_SWITCH_MS 250            // 每 250 毫秒換一次音
 
 // =====================================================================
 // 7. 健康監測（MAX30102）

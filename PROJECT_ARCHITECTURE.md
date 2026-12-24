@@ -29,7 +29,7 @@ ESP32 穿戴裝置 ──(Realtime Database)──> Cloud Functions ──(Fires
 | `smart_care_system.ino` | `setup()`、`loop()`、`sensorTask()` | `sensorTask`（FreeRTOS，50 Hz）讀感測器、跌倒偵測、按鈕；`loop()` 處理求救／跌倒事件與每秒的網路工作，HTTPS 卡住時不影響取樣和按鈕 |
 | `config.h` | — | 功能開關（`ENABLE_*`）、帳號、腳位、門檻值與時間間隔 |
 | `fall_detection.*` | `fallDetectionInit`、`fallDetect`、`fallIsAiEnabled`、`fallGetStepCount`、`fallGetLastImu` | MPU6050 讀取；50 筆滑動視窗 + Z-score 標準化後送 TFLite 推論；沒有模型標頭檔時改用閾值判斷 |
-| `alarm.*` | `alarmInit`、`alarmUpdate`、`alarmStartFallCountdown` | 按鈕、蜂鳴器、LED：長按 2 秒求救；偵測到跌倒後倒數 15 秒，按一下取消誤報，沒人按才確認 |
+| `alarm.*` | `alarmInit`、`alarmUpdate`、`alarmStartFallCountdown` | 按鈕、蜂鳴器、LED：長按 2 秒求救；偵測到跌倒馬上發出叫聲並倒數 15 秒，按一下取消誤報，沒人按才確認並通知 |
 | `health_monitor.*` | `healthMonitorInit`、`healthMonitorUpdate`、`healthMonitorRead` | MAX30102 心率血氧（`ENABLE_HEALTH`）；無有效量測時回報無效，不填假值 |
 | `location.*` | `gpsUpdate`、`gpsGetData`、`geofenceSetZones`、`geofenceCheck` | NEO-6M GPS（`ENABLE_GPS`）與電子圍欄；超過 5 秒未更新的定位視為無效 |
 | `network.*` | `networkInit`、`networkLoop`、`firebaseSyncData`、`firebaseSendFallEvent`、`firebaseSendSosEvent`、`lineSendFallAlert`、`lineSendSosAlert` | WiFi 重連與 NTP 校時；Firebase 與 LINE 共用一個 HTTPS 函式（Firebase 走 REST API，不用 Firebase 函式庫）；分別用 GTS Root R1、DigiCert Global Root G3 驗證憑證。功能關閉時把要上傳／發送的內容印在序列埠 |
@@ -69,7 +69,7 @@ ESP32 穿戴裝置 ──(Realtime Database)──> Cloud Functions ──(Fires
 | `/users/{elderId}/latest` | 覆寫 | timestamp, heartRate, spO2, steps, latitude, longitude, gpsValid, healthValid, fallDetected |
 | `/users/{elderId}/healthData/{id}` | 新增 | timestamp, heartRate, spO2, steps |
 | `/users/{elderId}/location` | 覆寫 | timestamp, latitude, longitude, speed, satellites |
-| `/users/{elderId}/fallEvents/{id}` | 新增 | timestamp, latitude, longitude, gpsValid, confidence |
+| `/users/{elderId}/fallEvents/{id}` | 新增 | timestamp, latitude, longitude, gpsValid, confidence, impactG（衝擊加速度，g） |
 | `/users/{elderId}/device` | 裝置覆寫 | pairingCode, firmware |
 | `/users/{elderId}/geofences/{geofenceId}` | Functions（裝置讀取） | lat, lng, radius |
 | `/bindAttempts/{elderId}` | Functions | 配對碼錯誤次數與時間窗 |

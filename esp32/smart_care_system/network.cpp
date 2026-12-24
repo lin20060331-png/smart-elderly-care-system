@@ -309,13 +309,15 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
   return result;
 }
 
-NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, uint64_t timestampMs) {
+NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, float impactG,
+                                uint64_t timestampMs) {
   JsonDocument doc;
   addTimestamp(doc, timestampMs);
   doc["latitude"]   = gps.latitude;
   doc["longitude"]  = gps.longitude;
   doc["gpsValid"]   = gps.isValid;
   doc["confidence"] = confidence;
+  doc["impactG"]    = impactG;
   return firebaseWrite("POST", String(FIREBASE_PATH) + "/fallEvents", doc);
 }
 
@@ -451,11 +453,13 @@ static String locationLines(const GpsData &gps) {
          lng + "\n";
 }
 
-NetResult lineSendFallAlert(const GpsData &gps, const String &timestamp, float confidence) {
+NetResult lineSendFallAlert(const GpsData &gps, const String &timestamp, float confidence,
+                            float impactG) {
   String msg = "🚨【跌倒警報】\n";
   msg += "使用者 " + String(USER_ID) + " 偵測到跌倒，" + String(FALL_CANCEL_WINDOW_MS / 1000) +
          " 秒內沒有按下取消！\n";
   msg += "時間：" + timestamp + "\n";
+  msg += "衝擊加速度：" + String(impactG, 2) + " g\n";
   if (confidence >= 0.0f) msg += "AI 信心度：" + String(confidence, 2) + "\n";
   msg += locationLines(gps);
   msg += "請立即確認安全狀況！";

@@ -41,7 +41,8 @@
             "latitude": 25.0335,
             "longitude": 121.566,
             "gpsValid": true,
-            "confidence": 0.92
+            "confidence": 0.92,
+            "impactG": 2.83
           }
         },
         "device": {

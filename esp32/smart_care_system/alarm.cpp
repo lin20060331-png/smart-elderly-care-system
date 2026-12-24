@@ -38,8 +38,26 @@ static unsigned long rawChangedMs = 0;
 static unsigned long pressStartMs = 0;
 static bool longPressFired = false;
 
-static void setOutputs(bool buzzerOn, bool ledOn) {
-  digitalWrite(BUZZER_PIN, buzzerOn ? BUZZER_ACTIVE_LEVEL : !BUZZER_ACTIVE_LEVEL);
+// hz = 0 表示安靜。alarmUpdate() 每 20 ms 就會呼叫，頻率有變才送出，否則 tone() 的佇列會塞滿
+static void setBuzzer(unsigned int hz) {
+  static unsigned int currentHz = 0;
+  if (hz == currentHz) return;
+  currentHz = hz;
+#if BUZZER_PASSIVE
+  if (hz > 0) tone(BUZZER_PIN, hz);
+  else noTone(BUZZER_PIN);
+#else
+  digitalWrite(BUZZER_PIN, hz > 0 ? BUZZER_ACTIVE_LEVEL : !BUZZER_ACTIVE_LEVEL);
+#endif
+}
+
+// 警報叫聲：高低音交替。跌倒一偵測到就開始叫，不等倒數結束
+static unsigned int sirenHz(unsigned long t) {
+  return (t / BUZZER_SWITCH_MS) % 2 == 0 ? BUZZER_HIGH_HZ : BUZZER_LOW_HZ;
+}
+
+static void setOutputs(unsigned int buzzerHz, bool ledOn) {
+  setBuzzer(buzzerHz);
   digitalWrite(LED_PIN, ledOn ? LED_ACTIVE_LEVEL : !LED_ACTIVE_LEVEL);
 }
 
@@ -47,12 +65,12 @@ void alarmInit() {
   pinMode(BUTTON_PIN, INPUT_PULLUP);  // 沒按 = HIGH，按下 = LOW
   pinMode(BUZZER_PIN, OUTPUT);
   pinMode(LED_PIN, OUTPUT);
-  setOutputs(false, false);
+  digitalWrite(BUZZER_PIN, BUZZER_PASSIVE ? LOW : !BUZZER_ACTIVE_LEVEL);
 
   // 開機短嗶一聲、閃一下，確認接線正常
-  setOutputs(true, true);
+  setOutputs(BUZZER_LOW_HZ, true);
   delay(100);
-  setOutputs(false, false);
+  setOutputs(0, false);
   Serial.printf("[按鈕] 初始化完成：按鈕 GPIO%d、蜂鳴器 GPIO%d、LED GPIO%d\n", BUTTON_PIN,
                 BUZZER_PIN, LED_PIN);
 }
@@ -121,13 +139,13 @@ AlarmEvent alarmUpdate() {
   unsigned long t = now - stateStartMs;
   switch (state) {
     case STATE_IDLE:
-      setOutputs(false, false);
+      setOutputs(0, false);
       break;
     case STATE_COUNTDOWN:
-      setOutputs(t % 1000 < 100, t % 250 < 125);  // 每秒嗶一聲、LED 快閃
+      setOutputs(sirenHz(t), t % 250 < 125);  // 發出叫聲、LED 快閃
       break;
     case STATE_ALERTING:
-      setOutputs(t % 1000 < 500, true);           // 間歇長鳴、LED 恆亮
+      setOutputs(sirenHz(t), true);           // 發出叫聲、LED 恆亮
       break;
   }
 

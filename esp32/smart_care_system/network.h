@@ -53,8 +53,9 @@ String timeGetFormatted();  // 已校時則回傳 "yyyy-MM-dd HH:mm:ss"（UTC+8�
 
 NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_t steps,
                            bool fallDetected, uint64_t timestampMs);
-// confidence：AI 信心度，-1 表示閾值判斷
-NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, uint64_t timestampMs);
+// confidence：AI 信心度，-1 表示閾值判斷；impactG：衝擊時的最大加速度（g）
+NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, float impactG,
+                                uint64_t timestampMs);
 NetResult firebaseSendSosEvent(const GpsData &gps, uint64_t timestampMs);
 // 回傳圍欄數量（0 = 沒有圍欄），失敗或停用時回傳 -1（繼續用目前的圍欄）
 int firebaseFetchGeofences(GeofenceZone *zones, int maxZones);
@@ -69,7 +70,8 @@ enum LineAlertType {   // 這幾種警報同類型每 ALERT_THROTTLE_MS 最多�
 };
 
 // 跌倒與求救一律立即發送，不節流
-NetResult lineSendFallAlert(const GpsData &gps, const String &timestamp, float confidence);
+NetResult lineSendFallAlert(const GpsData &gps, const String &timestamp, float confidence,
+                            float impactG);
 NetResult lineSendSosAlert(const GpsData &gps, const String &timestamp);
 NetResult lineSendHealthAlert(LineAlertType type, const String &message, const GpsData &gps,
                               const String &timestamp);

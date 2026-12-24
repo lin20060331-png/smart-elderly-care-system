@@ -17,7 +17,7 @@
  * 接線（ENABLE_* 關掉的不用接）：
  *   MPU6050   VCC→3V3, GND→GND, SDA→GPIO21, SCL→GPIO22
  *   按鈕      一腳→GPIO27，另一腳→GND
- *   蜂鳴器    +→GPIO26，-→GND
+ *   蜂鳴器    +→GPIO26，-→GND（無源、有源都可以，見 config.h 的 BUZZER_PASSIVE）
  *   LED       GPIO25→220Ω 電阻→LED→GND
  *   MAX30102  VIN→3V3, GND→GND, SDA→GPIO21, SCL→GPIO22（和 MPU6050 共用）
  *   NEO-6M    VCC→3V3, GND→GND, TX→GPIO16, RX→GPIO17
@@ -185,7 +185,7 @@ void sensorTask(void *param) {
   const TickType_t period = pdMS_TO_TICKS(IMU_SAMPLE_INTERVAL_MS);
   TickType_t lastWake = xTaskGetTickCount();
   FallResult pendingFall = {false, false, false, 0.0f, -1.0f};
-  unsigned long ignoreFallUntil = 0;
+  unsigned long ignoreStartMs = 0, ignoreForMs = 0;  // ignoreForMs = 0 表示沒有在忽略
 
   for (;;) {
     FallResult result = {false, false, false, 0.0f, -1.0f};
@@ -204,15 +204,18 @@ void sensorTask(void *param) {
     }
 
     unsigned long now = millis();
-    if (result.fallDetected && alarmIsIdle() && (long)(now - ignoreFallUntil) >= 0) {
+    if (ignoreForMs > 0 && now - ignoreStartMs >= ignoreForMs) ignoreForMs = 0;
+    if (result.fallDetected && alarmIsIdle() && ignoreForMs == 0) {
       pendingFall = result;
       alarmStartFallCountdown();
     }
 
     AlarmEvent ev = alarmUpdate();
     if (ev != ALARM_EVT_NONE) {
-      if (ev == ALARM_EVT_FALL_CONFIRMED) ignoreFallUntil = now + FALL_ALERT_REARM_MS;
-      if (ev == ALARM_EVT_FALL_CANCELLED) ignoreFallUntil = now + FALL_CANCEL_GRACE_MS;
+      if (ev == ALARM_EVT_FALL_CONFIRMED || ev == ALARM_EVT_FALL_CANCELLED) {
+        ignoreStartMs = now;
+        ignoreForMs = (ev == ALARM_EVT_FALL_CONFIRMED) ? FALL_ALERT_REARM_MS : FALL_CANCEL_GRACE_MS;
+      }
       DeviceEvent event = {ev, pendingFall.aiConfidence, pendingFall.impactMagnitude};
       xQueueSend(eventQueue, &event, 0);  // queue 滿就丟掉（loop 還沒處理完上一個）
     }
@@ -247,9 +250,10 @@ void handleEvent(const DeviceEvent &event) {
       Serial.printf("  衝擊 %.2f g，AI 信心度 %s\n", event.impactG,
                     event.aiConfidence >= 0 ? String(event.aiConfidence, 2).c_str() : "未使用");
       reportNet("LINE 跌倒通知",
-                lineSendFallAlert(currentGps, getTimestamp(), event.aiConfidence));
+                lineSendFallAlert(currentGps, getTimestamp(), event.aiConfidence, event.impactG));
       reportNet("上傳跌倒事件",
-                firebaseSendFallEvent(currentGps, event.aiConfidence, getEpochMs()));
+                firebaseSendFallEvent(currentGps, event.aiConfidence, event.impactG,
+                                      getEpochMs()));
       break;
     }
 
