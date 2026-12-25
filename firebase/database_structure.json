@@ -15,7 +15,22 @@
           "longitude": 121.5654,
           "gpsValid": true,
           "healthValid": true,
-          "fallDetected": false
+          "fallDetected": false,
+          "aiEnabled": true
+        },
+        "liveMotion": {
+          "_說明": "ESP32 每 2 秒覆寫，給 dashboard/ 的實機資料網頁畫即時曲線；x、y、z 單位 0.01 g（每秒 50 筆），seq 是第一筆的編號，accelG 是最新一筆的合成加速度（g）",
+          "timestamp": 1779589800000,
+          "accelG": 1.02,
+          "seq": 15000,
+          "x": [3, 2, 3],
+          "y": [-1, 0, -1],
+          "z": [102, 101, 102]
+        },
+        "control": {
+          "_說明": "實機資料網頁的 AI 開關；ESP32 每 3 秒讀取，沒有這個節點時 AI 為開啟",
+          "aiEnabled": true,
+          "timestamp": 1779589800000
         },
         "healthData": {
           "_說明": "ESP32 以 push 新增，僅在健康讀值有效時寫入；觸發 onHealthDataCreate",

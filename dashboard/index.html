@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智慧長者照護系統 實機資料</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#F7F5EF,#0E1A2B);--card:light-dark(#FDFCF8,#16263D);--ink:light-dark(#13233A,#EEF2F6);--soft:light-dark(#4A5568,#B5C3D3);
+--line:light-dark(#DCD8CC,#2A4060);--grid:light-dark(#E9E5DA,#22365280);--navy:#13233A;--acc:#E8792B;
+--fall:light-dark(#f47230,#e76624);--daily:light-dark(#257de0,#338ced);
+--x:light-dark(#008a17,#0aac23);--y:light-dark(#6a4ce2,#9887ef);--z:light-dark(#ee7fac,#e24d8b);
+--good:#0aac23;--critical:#dc3c3d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Noto Sans TC','Microsoft JhengHei',system-ui,sans-serif}
+.num{font-family:'Space Grotesk','Noto Sans TC','Microsoft JhengHei',sans-serif}
+header{background:var(--navy);color:#F7F5EF;padding:20px 24px}
+header .in{max-width:1240px;margin:auto;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(24px,3.2vw,38px);line-height:1.15;margin:0;font-weight:900;text-wrap:balance}
+header p{margin:6px 0 0;color:#C9D6E3;font-size:15px}
+.device{display:flex;align-items:center;gap:10px;font-size:15px;margin:0;color:#F7F5EF}
+.dot{width:12px;height:12px;border-radius:50%;border:2px solid #C9D6E3;flex:none}
+.dot.on{background:var(--good);border-color:var(--good)}
+.device small{color:#C9D6E3;font-size:14px}
+main{max-width:1240px;margin:auto;padding:20px 16px 40px;display:grid;gap:16px;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.wide{grid-column:1/-1}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+h2{font-size:20px;line-height:1.3;margin:0 0 4px}
+.sub{color:var(--soft);font-size:14px;margin:0 0 14px;max-width:62ch}
+.notice{display:flex;gap:14px;align-items:center;justify-content:space-between;border-radius:16px;padding:14px 20px;border:2px solid var(--critical);background:color-mix(in srgb,var(--critical) 12%,var(--card))}
+.notice.warn{border-color:var(--line);background:var(--card)}
+.notice[hidden]{display:none}
+.notice b{font-size:20px;display:block}
+button,select{font:inherit;font-size:15px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 14px}
+button{cursor:pointer;flex:none}
+button:hover,select:hover{border-color:var(--acc)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.last{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 40px;align-items:end}
+@media(max-width:560px){.last{grid-template-columns:minmax(0,1fr)}}
+.hero b{display:block;font-size:72px;line-height:1;font-weight:700}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.fig b{display:block;font-size:32px;line-height:1.2;font-weight:700}
+.fig span,.hero span{color:var(--soft);font-size:14px}
+.mode{display:flex;flex-wrap:wrap;gap:14px 48px;align-items:center}
+.mode h2{margin:0}
+.modeRow{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+.mode>div{flex:1 1 380px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:3px}
+.seg button{border:0;background:none;border-radius:8px;min-height:44px;padding:4px 22px;color:var(--soft)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--card);font-weight:700}
+.modeText{margin:8px 0 0;font-size:14px;color:var(--soft)}
+.modeText.off{color:var(--ink);font-weight:700}
+.liveTop{display:flex;flex-wrap:wrap;gap:14px 36px;align-items:end;margin-bottom:10px}
+.liveTop .filters{margin:0}
+.liveTop .fig b{font-variant-numeric:tabular-nums;min-width:4.2em}
+.liveTop .fig.small b{font-size:20px;line-height:1.6}
+#livePlot svg{height:240px}
+.empty{position:absolute;inset:26px 24px 40px 40px;display:grid;place-items:center;text-align:center;color:var(--soft);font-size:15px;pointer-events:none}
+.empty[hidden]{display:none}
+.steps{list-style:none;margin:0;padding:0;color:var(--soft);font-size:14px}
+.steps li{padding:2px 0}
+.steps b{color:var(--ink)}
+.tablebox{overflow-x:auto}
+details .tablebox{max-height:300px;overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{position:sticky;top:0;background:var(--card);text-align:left;font-size:13px;color:var(--soft);font-weight:400;padding:6px 16px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 16px 10px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.n,th.n{font-variant-numeric:tabular-nums}
+.kind{display:inline-flex;align-items:center;gap:8px;font-weight:700;white-space:nowrap}
+.kind svg{width:18px;height:18px;flex:none}
+.meter{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
+.meter i{display:block;width:72px;height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.meter i::before{content:"";display:block;height:100%;width:var(--v);background:var(--ink);border-radius:4px}
+.muted{color:var(--soft)}
+.new td{background:color-mix(in srgb,var(--critical) 10%,transparent)}
+.filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin-bottom:12px}
+.filters label{font-size:13px;color:var(--soft);display:grid;gap:4px}
+.keys{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;margin:0 0 6px}
+.keys[hidden]{display:none}
+.keys span{display:inline-flex;align-items:center;gap:8px}
+.keys i{width:20px;height:2px;border-radius:1px}
+.plot{position:relative}
+.plot svg{display:block;width:100%;height:300px;border-radius:8px}
+.plot text{font:13px 'Noto Sans TC','Microsoft JhengHei',sans-serif;fill:var(--soft)}
+.plot text.end{fill:var(--ink);font-weight:700}
+.tip{position:absolute;top:8px;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.16);white-space:nowrap}
+.tip[hidden]{display:none}
+.tip div{display:flex;align-items:center;gap:8px}
+.tip i{width:14px;height:2px}
+.tip b{font-size:15px}
+details{margin-top:10px;font-size:14px}
+summary{cursor:pointer;color:var(--soft);padding:6px 0}
+.finding{font-size:22px;line-height:1.4;font-weight:700;margin:0 0 14px}
+.finding span{display:inline-block}
+.more{margin-top:12px}
+.more[hidden]{display:none}
+.foot{max-width:1240px;margin:0 auto;padding:0 16px 32px;color:var(--soft);font-size:13px}
+</style>
+</head>
+<body>
+<header><div class="in">
+<div><h1>智慧長者照護系統｜實機資料</h1>
+<p>資料由 ESP32 實體裝置上傳到 Firebase，再即時顯示在這裡</p></div>
+<p class="device"><span class="dot" id="dot"></span><span><span id="devText">正在連線…</span><br><small id="devSub"></small></span></p>
+</div></header>
+
+<main>
+<div class="notice wide" id="alert" role="alert" hidden><div><b id="alertTitle"></b><span id="alertText"></span></div><button id="alertOk">知道了</button></div>
+<div class="notice warn wide" id="problem" role="status" hidden><div><b>目前讀不到新資料</b><span id="problemText"></span></div></div>
+
+<section>
+<h2>最近一次跌倒</h2>
+<p class="sub" id="lastTime">讀取中…</p>
+<div class="last">
+<div class="hero"><b class="num" id="lastAi">–</b><span>AI 信心度</span></div>
+<div class="pair">
+<div class="fig"><b class="num" id="lastG">–</b><span>衝擊加速度</span></div>
+<div class="fig"><b id="lastHow">–</b><span>判斷方式</span></div>
+</div>
+</div>
+</section>
+
+<section>
+<h2>今天</h2>
+<p class="sub" id="todayDate"></p>
+<div class="pair">
+<div class="fig"><b class="num" id="todayFall">–</b><span>次跌倒</span></div>
+<div class="fig"><b class="num" id="todaySos">–</b><span>次按鈕求救</span></div>
+</div>
+</section>
+
+<section class="wide mode">
+<div>
+<div class="modeRow"><h2>AI 判斷</h2>
+<div class="seg" role="group" aria-label="AI 判斷"><button id="aiOn" aria-pressed="false">開啟</button><button id="aiOff" aria-pressed="false">關閉</button></div></div>
+<p class="modeText" id="aiText" role="status">讀取中…</p>
+</div>
+<div><ul class="steps" id="steps"></ul></div>
+</section>
+
+<section class="wide">
+<h2>即時加速度</h2>
+<p class="sub" id="liveSub">等待裝置傳送資料…</p>
+<div class="liveTop">
+<div class="fig"><b class="num" id="nowG">–</b><span>合成加速度</span></div>
+<div class="fig"><b class="num" id="maxG">–</b><span>20 秒內最大</span></div>
+<div class="fig small"><b class="num" id="nowX">–</b><span>X 軸</span></div>
+<div class="fig small"><b class="num" id="nowY">–</b><span>Y 軸</span></div>
+<div class="fig small"><b class="num" id="nowZ">–</b><span>Z 軸</span></div>
+<div class="filters"><label>曲線<select id="liveSignal"><option value="mag">合成加速度（看力道）</option><option value="xyz">X、Y、Z 三軸（看方向）</option></select></label></div>
+</div>
+<div class="keys" id="liveKeys" hidden><span><i style="background:var(--x)"></i>X 軸</span><span><i style="background:var(--y)"></i>Y 軸</span><span><i style="background:var(--z)"></i>Z 軸</span></div>
+<div class="plot" id="livePlot"><svg id="liveSvg" role="img" aria-label="最近 20 秒的加速度曲線，目前數值顯示在上方"></svg><div class="tip" id="liveTip" hidden></div><div class="empty" id="liveEmpty">等待裝置傳送資料…</div></div>
+</section>
+
+<section class="wide">
+<h2>警報紀錄</h2>
+<p class="sub">取消的跌倒不會上傳，所以不會出現在這裡。</p>
+<div class="filters">
+<label>期間<select id="fRange"><option value="all">全部</option><option value="1">今天</option><option value="7">最近 7 天</option></select></label>
+<label>事件<select id="fKind"><option value="all">跌倒和求救</option><option value="fall">只看跌倒</option><option value="sos">只看求救</option></select></label>
+</div>
+<div class="tablebox"><table>
+<thead><tr><th>時間</th><th>事件</th><th class="n">衝擊加速度</th><th>AI 信心度</th><th>判斷方式</th></tr></thead>
+<tbody id="rows"><tr><td colspan="5" class="muted">讀取中…</td></tr></tbody>
+</table></div>
+<button class="more" id="more" hidden></button>
+</section>
+
+<section>
+<h2>真實動作的感測曲線</h2>
+<p class="sub" id="chartSub"></p>
+<div class="filters">
+<label>跌倒<select id="sFall"></select></label>
+<label>日常動作<select id="sDaily"></select></label>
+<label>數值<select id="sSignal"><option value="z">Z 軸（看方向）</option><option value="mag">合成加速度（看力道）</option></select></label>
+</div>
+<div class="keys"><span><i style="background:var(--fall)"></i>跌倒</span><span><i style="background:var(--daily)"></i>日常動作</span></div>
+<div class="plot" id="plot"><svg id="svg" role="img" tabindex="0"></svg><div class="tip" id="tip" hidden></div></div>
+<details><summary>用表格看數字</summary><div class="tablebox"><table><thead><tr><th class="n">時間（毫秒）</th><th class="n">跌倒（g）</th><th class="n">日常動作（g）</th></tr></thead><tbody id="chartRows"></tbody></table></div></details>
+</section>
+
+<section>
+<h2>實測結果</h2>
+<p class="sub" id="testSub"></p>
+<p class="finding" id="finding"></p>
+<table>
+<thead><tr><th>動作</th><th class="n">次數</th><th class="n">AI 判斷為跌倒</th><th class="n">只用門檻</th></tr></thead>
+<tbody id="testRows"></tbody>
+</table>
+<p class="sub" id="testNote" style="margin:14px 0 0"></p>
+</section>
+</main>
+<p class="foot" id="foot"></p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const SVGNS = 'http://www.w3.org/2000/svg';
+const sv = (tag, attrs = {}, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+const two = (n) => String(n).padStart(2, '0');
+const fmtTime = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+const pct = (v) => `${(v * 100).toFixed(1)}%`;
+const g2 = (v) => `${v.toFixed(2)} g`;
+const dayStart = (ms) => new Date(ms).setHours(0, 0, 0, 0);
+function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} 秒前`;
+  if (s < 3600) return `${Math.floor(s / 60)} 分鐘前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小時前`;
+  return `${Math.floor(s / 86400)} 天前`;
+}
+
+// ---------- 即時資料 ----------
+let live = null, seen = null, showAll = false, pollTimer = 0, aiChangedAt = 0, aiError = '';
+const fresh = new Set();
+
+function icon(kind) {
+  const s = sv('svg', { viewBox: '0 0 18 18', 'aria-hidden': 'true' });
+  if (kind === 'fall') s.append(sv('path', { d: 'M9 1.5 17 16H1Z', fill: 'var(--critical)' }), sv('path', { d: 'M9 6.5v4.2M9 12.9v.6', stroke: '#fff', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+  else s.append(sv('circle', { cx: 9, cy: 9, r: 8, fill: 'var(--ink)' }), sv('circle', { cx: 9, cy: 9, r: 3.2, fill: 'var(--card)' }));
+  return s;
+}
+const how = (e) => (e.confidence === null ? '只用門檻' : 'AI');
+
+function render() {
+  if (!live) return;
+  const { device, falls, sos, settings: s, now } = live;
+  $('dot').className = device.online ? 'dot on' : 'dot';
+  $('devText').textContent = `裝置 ${s.userId} ${device.online ? '上線中' : '離線'}`;
+  renderClock();
+
+  const last = falls.reduce((a, b) => (!a || b.time > a.time ? b : a), null);
+  $('lastTime').textContent = last ? `${fmtTime(last.time)}（${ago(now - last.time)}）` : '還沒有跌倒紀錄';
+  $('lastAi').textContent = last && last.confidence !== null ? pct(last.confidence) : '–';
+  $('lastG').textContent = last && last.impactG !== null ? g2(last.impactG) : '–';
+  $('lastHow').textContent = last ? how(last) : '–';
+
+  const t0 = dayStart(now), d = new Date(now);
+  $('todayDate').textContent = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  $('todayFall').textContent = falls.filter((e) => e.time >= t0).length;
+  $('todaySos').textContent = sos.filter((e) => e.time >= t0).length;
+
+  const line = (label, value) => el('li', {}, `${label}：`, el('b', { textContent: value }));
+  $('steps').replaceChildren(
+    line('觸發', `撞擊超過 ${s.impactG?.toFixed(1)} g，或轉動超過 ${s.gyroDps} 度/秒`),
+    line('確認', device.ai === false ? '撞擊後接近靜止（沒有使用 AI）' : `AI 信心度 ${Math.round(s.aiThreshold * 100)}% 以上`),
+    line('通知', `${s.cancelSec} 秒內沒按取消，就上傳並由雲端發 LINE`));
+  renderAi();
+  renderRows();
+  $('foot').textContent = (live.hiddenTests ? `另有 ${live.hiddenTests} 筆用指令寫入的測試資料，不是裝置送出的，沒有列入。` : '') + '判斷條件讀自 config.h，改過後要重新燒錄，裝置才會套用。';
+}
+
+// ---------- AI 開關 ----------
+const aiPending = () => live && live.device.ai !== null && live.device.ai !== live.wantedAi;
+function renderAi() {
+  const { device, wantedAi } = live;
+  $('aiOn').setAttribute('aria-pressed', wantedAi);
+  $('aiOff').setAttribute('aria-pressed', !wantedAi);
+  const off = device.ai === false && !wantedAi;
+  let text = off ? 'AI 已關閉，比較容易誤報。誤報沒按取消，一樣會發 LINE 給所有好友。' : '裝置正在使用 AI 判斷。';
+  if (device.ai === null) text = '裝置還沒回報 AI 狀態。';
+  else if (aiPending()) text = device.online ? `正在${wantedAi ? '開啟' : '關閉'}，等裝置回應…` : '裝置離線，連上後會自動套用。';
+  if (aiError) text = aiError;
+  if ($('aiText').textContent !== text) $('aiText').textContent = text;
+  $('aiText').className = off && !aiError ? 'modeText off' : 'modeText';
+}
+async function setAi(enabled) {
+  if (!live || live.wantedAi === enabled) return;
+  live.wantedAi = enabled; aiError = ''; aiChangedAt = Infinity; renderAi();
+  try {
+    const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) });
+    if (!res.ok) throw new Error();
+  } catch { live.wantedAi = !enabled; aiError = '切換失敗，請確認電腦有網路後再按一次。'; renderAi(); }
+  aiChangedAt = performance.now();
+  poll();
+}
+$('aiOn').onclick = () => setAi(true);
+$('aiOff').onclick = () => setAi(false);
+
+// 每秒更新一次「幾秒前」，看得出網頁有沒有在連線
+function renderClock() {
+  if (!live || !$('problem').hidden) return;
+  const now = live.now + (performance.now() - live.at), seenAt = live.device.lastSeen;
+  $('devSub').textContent = seenAt ? `最後上傳 ${fmtTime(seenAt).split(' ')[1]}（${ago(now - seenAt)}）` : '還沒有上傳過資料';
+}
+setInterval(renderClock, 1000);
+
+function renderRows() {
+  const range = $('fRange').value, kind = $('fKind').value;
+  const from = range === 'all' ? 0 : dayStart(live.now) - (Number(range) - 1) * 86400000;
+  const list = [...live.falls.map((e) => ({ ...e, kind: 'fall' })), ...live.sos.map((e) => ({ ...e, kind: 'sos' }))]
+    .filter((e) => e.time >= from && (kind === 'all' || e.kind === kind)).sort((a, b) => b.time - a.time);
+  const FEW = 8, shown = showAll ? list : list.slice(0, FEW);
+  $('more').hidden = list.length <= FEW;
+  $('more').textContent = showAll ? `只顯示最近 ${FEW} 筆` : `顯示全部 ${list.length} 筆`;
+  const dash = () => el('span', { className: 'muted', textContent: '–' });
+  $('rows').replaceChildren(...(shown.length ? shown.map((e) => {
+    const name = el('span', { className: 'kind' }, icon(e.kind), e.kind === 'fall' ? '跌倒' : '按鈕求救');
+    let conf = dash();
+    if (e.kind === 'fall' && e.confidence !== null) {
+      const bar = el('i'); bar.style.setProperty('--v', pct(e.confidence));
+      conf = el('span', { className: 'meter' }, bar, el('span', { className: 'num', textContent: pct(e.confidence) }));
+    }
+    return el('tr', { className: fresh.has(e.id) ? 'new' : '' },
+      el('td', { className: 'n', textContent: fmtTime(e.time) }), el('td', {}, name),
+      el('td', { className: 'n' }, e.kind === 'fall' && e.impactG !== null ? g2(e.impactG) : dash()),
+      el('td', {}, conf), el('td', {}, e.kind === 'fall' ? how(e) : '長按按鈕'));
+  }) : [el('tr', {}, el('td', { colSpan: 5, className: 'muted', textContent: '這段期間沒有紀錄。' }))]));
+}
+
+function checkNew() {
+  const all = [...live.falls.map((e) => ({ ...e, kind: 'fall' })), ...live.sos.map((e) => ({ ...e, kind: 'sos' }))];
+  if (seen) {
+    const added = all.filter((e) => !seen.has(e.id)).sort((a, b) => b.time - a.time);
+    added.forEach((e) => fresh.add(e.id));
+    if (added.length) {
+      const e = added[0];
+      $('alertTitle').textContent = e.kind === 'fall' ? '偵測到跌倒' : '長者按下求救按鈕';
+      const parts = [fmtTime(e.time)];
+      if (e.kind === 'fall' && e.impactG !== null) parts.push(`衝擊 ${g2(e.impactG)}`);
+      if (e.kind === 'fall' && e.confidence !== null) parts.push(`AI 信心度 ${pct(e.confidence)}`);
+      $('alertText').textContent = parts.join('，');
+      $('alert').hidden = false;
+      document.title = `（警報）${$('alertTitle').textContent}`;
+    }
+  }
+  seen = new Set(all.map((e) => e.id));
+}
+const BASE_TITLE = document.title;
+$('alertOk').onclick = () => { $('alert').hidden = true; fresh.clear(); document.title = BASE_TITLE; render(); };
+$('more').onclick = () => { showAll = !showAll; renderRows(); };
+$('fRange').onchange = $('fKind').onchange = () => live && renderRows();
+
+async function poll() {
+  clearTimeout(pollTimer);
+  const startedAt = performance.now();
+  try {
+    const res = await fetch('/api/live', { cache: 'no-store' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    if (live && startedAt < aiChangedAt) body.wantedAi = live.wantedAi;  // 這份是按開關之前的舊資料
+    live = { ...body, at: performance.now() }; $('problem').hidden = true;
+    checkNew(); render();
+  } catch (e) {
+    $('problemText').textContent = e instanceof TypeError ? '本機程式沒有在執行，請重新雙擊「開啟實機網頁.bat」。' : e.message;
+    $('problem').hidden = false;
+    $('dot').className = 'dot'; $('devText').textContent = '無法確認裝置狀態'; $('devSub').textContent = '';
+    if (!live) { $('lastTime').textContent = '讀不到資料'; $('rows').replaceChildren(el('tr', {}, el('td', { colSpan: 5, className: 'muted', textContent: '讀不到資料。' }))); }
+  }
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, aiPending() ? 1000 : 3000);
+}
+
+// ---------- 即時加速度 ----------
+// 裝置每 2 秒送一段（每秒 50 筆），這裡用固定速度播放，曲線才會平順移動
+const RATE = 50, SPAN = 20 * RATE, BUFFER = 2.8 * RATE;
+const LV = { H: 240, L: 40, R: 24, T: 26, B: 40 };
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let motion = [], play = null, lastStamp = 0, arrivedAt = -1e9, lastFrame = 0, lastNumbers = 0, livePointer = null, liveDirty = true, wave = null, waveBase = 0;
+const magOf = (p) => Math.hypot(p[1], p[2], p[3]);
+const liveLines = () => ($('liveSignal').value === 'mag' ? [['合成', 'var(--ink)', magOf]]
+  : [['X 軸', 'var(--x)', (p) => p[1]], ['Y 軸', 'var(--y)', (p) => p[2]], ['Z 軸', 'var(--z)', (p) => p[3]]]);
+
+new EventSource('/api/motion').onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.timestamp <= lastStamp || m.age > 30000) return;            // 重複的，或裝置離線前留下的舊資料
+  lastStamp = m.timestamp;
+  if (motion.length && m.seq <= motion[motion.length - 1][0]) { motion = []; play = null; }  // 裝置重新開機，編號從頭算
+  m.x.forEach((x, i) => motion.push([m.seq + i, x / 100, m.y[i] / 100, m.z[i] / 100]));
+  arrivedAt = performance.now() - Math.max(0, m.age - 1000);
+  const oldest = motion[motion.length - 1][0] - SPAN - 6 * RATE;
+  while (motion.length && motion[0][0] < oldest) motion.shift();
+  liveDirty = true;
+};
+
+function drawLive() {
+  liveDirty = false;
+  const svg = $('liveSvg'), W = svg.clientWidth || 900, { H, L, R, T, B } = LV, lines = liveLines(), mag = lines.length === 1;
+  const all = motion.flatMap((p) => lines.map((l) => l[2](p)));
+  const y1 = Math.ceil(all.reduce((a, b) => Math.max(a, b), mag ? 3 : 2)), y0 = mag ? 0 : Math.floor(all.reduce((a, b) => Math.min(a, b), -2));
+  const step = y1 - y0 > 8 ? 4 : y1 - y0 > 4 ? 2 : 1, px = (W - L - R) / SPAN, Y = (v) => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  LV.W = W; LV.px = px; LV.Y = Y;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.replaceChildren();
+  const clip = sv('clipPath', { id: 'liveClip' }); clip.append(sv('rect', { x: L, y: T - 4, width: W - L - R, height: H - T - B + 8 })); svg.append(clip);
+  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) svg.append(
+    sv('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: v === 0 ? 'var(--line)' : 'var(--grid)', 'stroke-width': 1 }),
+    sv('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, String(v)));
+  svg.append(sv('text', { x: L - 8, y: 12, 'text-anchor': 'end' }, 'g'));
+  [[0, '20 秒前', 'start'], [0.5, '10 秒前', 'middle'], [1, '現在', 'end']].forEach(([f, t, a]) => svg.append(sv('text', { x: L + f * (W - L - R), y: H - 14, 'text-anchor': a }, t)));
+  waveBase = motion.length ? motion[0][0] : 0;
+  const box = sv('g', { 'clip-path': 'url(#liveClip)' }); wave = sv('g'); box.append(wave); svg.append(box);
+  for (const [, color, get] of lines) {
+    let d = '', prev = -9;
+    for (const p of motion) { d += `${p[0] === prev + 1 ? 'L' : 'M'}${((p[0] - waveBase) * px).toFixed(1)} ${Y(get(p)).toFixed(1)}`; prev = p[0]; }
+    wave.append(sv('path', { d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  }
+  const limit = live && live.settings.impactG;
+  if (mag && limit) svg.append(sv('line', { x1: L, x2: W - R, y1: Y(limit), y2: Y(limit), stroke: 'var(--soft)', 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }),
+    sv('text', { x: L + 6, y: Y(limit) - 7 }, `撞擊觸發 ${limit.toFixed(1)} g`));
+  LV.cross = sv('line', { y1: T, y2: H - B, stroke: 'var(--soft)', 'stroke-width': 1, visibility: 'hidden' }); svg.append(LV.cross);
+  LV.limit = limit;
+}
+
+const sampleAt = (seq) => { for (let i = motion.length - 1; i >= 0; i--) if (motion[i][0] <= seq) return seq - motion[i][0] < 3 ? motion[i] : null; return null; };
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.2, (t - lastFrame) / 1000); lastFrame = t;
+  if (liveDirty || (live && LV.limit !== live.settings.impactG)) drawLive();
+  const idle = performance.now() - arrivedAt, on = motion.length > 0 && idle < 10000;
+  if (motion.length) {
+    const newest = motion[motion.length - 1][0], goal = newest + Math.min(idle / 1000, 4) * RATE - BUFFER;
+    if (calm.matches) play = newest;
+    else if (play === null || Math.abs(goal - play) > 5 * RATE) play = goal;
+    else play += dt * RATE + (goal - play) * Math.min(1, dt * 0.6);
+    play = Math.min(play, newest);
+    wave.setAttribute('transform', `translate(${(LV.W - LV.R - (play - waveBase) * LV.px).toFixed(2)} 0)`);
+  }
+  if (t - lastNumbers < 200) return;
+  lastNumbers = t;
+  $('liveEmpty').hidden = on;
+  wave.setAttribute('opacity', on ? 1 : 0);
+  if (!on && live) $('liveEmpty').textContent = live.device.online ? '還沒收到即時加速度。' : '裝置離線，沒有即時資料。';
+  $('liveSub').textContent = '裝置靜止時約 1 g。畫面比實際動作慢約 3 秒。';
+  const p = on ? sampleAt(play) : null, shown = on ? motion.filter((q) => q[0] <= play && q[0] > play - SPAN) : [];
+  $('nowG').textContent = p ? g2(magOf(p)) : '–';
+  $('maxG').textContent = shown.length ? g2(shown.reduce((a, q) => Math.max(a, magOf(q)), 0)) : '–';
+  ['X', 'Y', 'Z'].forEach((k, i) => { $(`now${k}`).textContent = p ? p[i + 1].toFixed(2) : '–'; });
+  const h = on && livePointer !== null ? sampleAt(play - (LV.W - LV.R - livePointer) / LV.px) : null, tip = $('liveTip');
+  LV.cross.setAttribute('visibility', h ? 'visible' : 'hidden'); tip.hidden = !h;
+  if (!h) return;
+  LV.cross.setAttribute('x1', livePointer); LV.cross.setAttribute('x2', livePointer);
+  tip.replaceChildren(el('div', { className: 'muted', textContent: `${((play - h[0]) / RATE).toFixed(1)} 秒前` }),
+    ...liveLines().map(([name, color, get]) => { const k = el('i'); k.style.background = color; return el('div', {}, k, el('b', { className: 'num', textContent: g2(get(h)) }), el('span', { className: 'muted', textContent: name })); }));
+  const w = tip.offsetWidth; tip.style.left = `${livePointer + 14 + w > LV.W ? livePointer - 14 - w : livePointer + 14}px`;
+}
+$('liveSvg').onpointermove = (e) => { const x = e.clientX - $('liveSvg').getBoundingClientRect().left; livePointer = x >= LV.L && x <= LV.W - LV.R ? x : null; };
+$('liveSvg').onpointerleave = () => { livePointer = null; };
+$('liveSignal').onchange = () => { $('liveKeys').hidden = $('liveSignal').value === 'mag'; liveDirty = true; };
+new ResizeObserver(() => { liveDirty = true; }).observe($('livePlot'));
+requestAnimationFrame(frame);
+
+// ---------- 實測曲線 ----------
+const G = 9.80665;
+let trials = [], hover = null;
+const isFall = (t) => t.action.includes('跌倒');
+const pick = (id) => trials.find((t) => t.id === id);
+const value = (r) => ($('sSignal').value === 'z' ? r[3] / G : Math.hypot(r[1], r[2], r[3]) / G);
+
+function drawChart() {
+  const fall = pick($('sFall').value), daily = pick($('sDaily').value), z = $('sSignal').value === 'z';
+  if (!fall || !daily) { $('plot').hidden = true; $('chartSub').textContent = '還沒有實測曲線。'; return; }
+  $('chartSub').textContent = z
+    ? '人站著時 Z 軸約 1 g，側躺後會降到 0 附近。這是 AI 分辨跌倒的重要線索。'
+    : '日常動作的力道可能比跌倒還大，所以只看加速度容易誤報。';
+  const S = [{ name: '跌倒', color: 'var(--fall)', data: fall.samples }, { name: '日常動作', color: 'var(--daily)', data: daily.samples }]
+    .map((s) => ({ ...s, pts: s.data.map((r) => [r[0], value(r)]) }));
+  const svg = $('svg'), W = svg.clientWidth || 600, H = 300, L = 40, R = 84, T = 26, B = 40;
+  const ys = S.flatMap((s) => s.pts.map((p) => p[1]));
+  const span = Math.max(...ys) - Math.min(0, ...ys), step = span > 5 ? 2 : span > 2.5 ? 1 : 0.5;
+  const y0 = Math.floor(Math.min(0, ...ys) / step) * step, y1 = Math.ceil(Math.max(...ys) / step) * step;
+  const X = (v) => L + (v + 500) / 1000 * (W - L - R), Y = (v) => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.replaceChildren();
+  svg.setAttribute('aria-label', `${z ? 'Z 軸加速度' : '合成加速度'}曲線，比較跌倒和日常動作。可用左右方向鍵查看數值。`);
+  for (let v = y0; v <= y1 + 1e-9; v += step) {
+    svg.append(sv('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: Math.abs(v) < 1e-9 ? 'var(--line)' : 'var(--grid)', 'stroke-width': 1 }),
+      sv('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, String(Math.round(v * 10) / 10)));
+  }
+  svg.append(sv('text', { x: L - 8, y: 12, 'text-anchor': 'end' }, 'g'));
+  for (const t of [-500, 0, 500]) svg.append(sv('text', { x: X(t), y: H - 16, 'text-anchor': 'middle' }, t === 0 ? '觸發' : t > 0 ? '0.5 秒後' : '0.5 秒前'));
+  svg.append(sv('line', { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: 'var(--line)', 'stroke-width': 1 }));
+  for (const s of S) svg.append(sv('path', { d: s.pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join(''), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  const ends = S.map((s) => Y(s.pts[s.pts.length - 1][1]));
+  if (Math.abs(ends[0] - ends[1]) >= 18) S.forEach((s, i) => svg.append(sv('text', { x: X(s.pts[s.pts.length - 1][0]) + 8, y: ends[i] + 4, class: 'end' }, s.name)));
+
+  const cross = sv('g', { visibility: 'hidden' }); svg.append(cross);
+  const show = (i) => {
+    hover = i; const t = S[0].pts[i][0];
+    cross.replaceChildren(sv('line', { x1: X(t), x2: X(t), y1: T, y2: H - B, stroke: 'var(--soft)', 'stroke-width': 1 }),
+      ...S.map((s) => sv('circle', { cx: X(t), cy: Y(s.pts[i][1]), r: 5, fill: s.color, stroke: 'var(--card)', 'stroke-width': 2 })));
+    cross.setAttribute('visibility', 'visible');
+    const tip = $('tip');
+    tip.replaceChildren(el('div', { className: 'muted', textContent: t === 0 ? '觸發當下' : `觸發${t < 0 ? '前' : '後'} ${Math.abs(t)} 毫秒` }),
+      ...S.map((s) => { const k = el('i'); k.style.background = s.color; return el('div', {}, k, el('b', { className: 'num', textContent: g2(s.pts[i][1]) }), el('span', { className: 'muted', textContent: s.name })); }));
+    tip.hidden = false;
+    const w = tip.offsetWidth; tip.style.left = `${X(t) + 14 + w > W ? X(t) - 14 - w : X(t) + 14}px`;
+  };
+  const hide = () => { hover = null; cross.setAttribute('visibility', 'hidden'); $('tip').hidden = true; };
+  const last = S[0].pts.length - 1;
+  svg.onpointermove = (e) => { const t = (e.clientX - svg.getBoundingClientRect().left - L) / (W - L - R) * 1000 - 500; show(Math.min(last, Math.max(0, Math.round((t - S[0].pts[0][0]) / 20)))); };
+  svg.onpointerleave = hide; svg.onblur = hide;
+  svg.onfocus = () => { if (hover === null) show(24); };
+  svg.onkeydown = (e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); show(Math.min(last, Math.max(0, (hover ?? 24) + (e.key === 'ArrowRight' ? 1 : -1)))); };
+  hide();
+  $('chartRows').replaceChildren(...S[0].pts.map((p, i) => el('tr', {}, ...[String(p[0]), p[1].toFixed(2), S[1].pts[i][1].toFixed(2)].map((t) => el('td', { className: 'n', textContent: t })))));
+}
+
+function renderTrials() {
+  const withData = trials.filter((t) => t.samples.length === 50);
+  const manyDays = new Set(trials.map((t) => t.date)).size > 1;
+  const label = (t) => `${manyDays ? `${t.date.slice(5).replace('-', '/')} ` : ''}第 ${t.no} 筆${isFall(t) ? `，${t.action.replace('模擬跌倒，', '')}` : ''}（AI ${pct(t.confidence)}）`;
+  const fill = (id, list) => $(id).replaceChildren(...list.map((t) => el('option', { value: t.id, textContent: label(t) })));
+  const falls = withData.filter(isFall).sort((a, b) => b.confidence - a.confidence);
+  const daily = withData.filter((t) => !isFall(t)).sort((a, b) => a.impactG - b.impactG);  // 先列力道小的，曲線不會被尖峰壓扁
+  fill('sFall', falls); fill('sDaily', daily);
+  $('sFall').onchange = $('sDaily').onchange = $('sSignal').onchange = drawChart;
+  drawChart(); new ResizeObserver(drawChart).observe($('plot'));
+
+  if (!trials.length) { $('testSub').textContent = '還沒有實測紀錄。'; return; }
+  const ENOUGH = 20, rate = (a) => { const l = trials.filter((t) => t.action === a); return l.filter((t) => t.aiFall).length / l.length; };
+  const groups = [...new Set(trials.map((t) => t.action))].sort((a, b) => b.includes('跌倒') - a.includes('跌倒') || rate(b) - rate(a));
+  const count = (list, key) => { const n = list.filter((t) => t[key]).length; return list.length >= ENOUGH ? `${n}（${Math.round(n / list.length * 100)}%）` : String(n); };
+  $('testSub').textContent = `${[...new Set(trials.map((t) => t.date))].join('、')} 手持裝置模擬，共 ${trials.length} 次。`;
+  $('testRows').replaceChildren(...groups.map((a) => { const list = trials.filter((t) => t.action === a);
+    return el('tr', {}, el('td', { textContent: a.replace('模擬', '') }), ...[String(list.length), count(list, 'aiFall'), count(list, 'thresholdFall')].map((t) => el('td', { className: 'n', textContent: t }))); }));
+  const d = trials.filter((t) => !isFall(t)), fa = d.filter((t) => t.aiFall).length, ft = d.filter((t) => t.thresholdFall).length;
+  if (d.length) $('finding').replaceChildren(...(fa < ft ? ['加入 AI 後，', '日常動作的誤報', `從 ${ft} 次降為 ${fa} 次`] : ['日常動作的誤報：', `只用門檻 ${ft} 次，`, `使用 AI ${fa} 次`]).map((t) => el('span', { textContent: t })));
+  $('testNote').textContent = '日常動作只計入有達到觸發門檻的次數。' + (groups.some((a) => trials.filter((t) => t.action === a).length < ENOUGH) ? `每種動作滿 ${ENOUGH} 次才會顯示百分比，目前次數還不夠。` : '');
+}
+
+fetch('/api/trials').then((r) => r.json()).then((b) => { trials = b.trials || []; renderTrials(); }).catch(() => { $('testSub').textContent = '讀不到實測紀錄。'; });
+poll();
+</script>
+</body>
+</html>

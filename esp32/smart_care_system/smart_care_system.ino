@@ -57,6 +57,8 @@ static void unlockSensors() { xSemaphoreGive(sensorMutex); }
 void sensorTask(void *param);
 void handleEvent(const DeviceEvent &event);
 void handleHealthMonitor();
+bool handleLiveMotion();
+bool handleAiSwitch(bool &changed);
 void handleGeofenceSync();
 void handleGeofenceCheck();
 void printSensorData();
@@ -106,6 +108,9 @@ void loop() {
   static unsigned long lastTickMs = 0, lastGpsMs = 0, lastHealthMs = 0;
   static unsigned long lastGeofenceFetchMs = 0, lastSyncMs = 0, lastPrintMs = 0;
   static bool firstGeofenceFetch = true;
+#if ENABLE_WIFI && ENABLE_FIREBASE
+  static unsigned long lastMotionMs = 0, motionWaitMs = 0, lastControlMs = 0, controlWaitMs = 0;
+#endif
 
 #if DEBUG_SERIAL_COMMANDS
   while (Serial.available() > 0) {
@@ -125,6 +130,25 @@ void loop() {
 
   unsigned long now = millis();
   if (currentFall && now - fallFlagMs >= FALL_ALERT_REARM_MS) currentFall = false;
+
+#if ENABLE_WIFI && ENABLE_FIREBASE
+  // 每做完一個網路請求就回到開頭，先看有沒有求救或跌倒。
+  // 間隔從做完時算起，網路很慢時下面的工作才輪得到
+#if ENABLE_LIVE_MOTION
+  if (wifiIsConnected() && now - lastMotionMs >= motionWaitMs) {
+    motionWaitMs = handleLiveMotion() ? LIVE_MOTION_INTERVAL_MS : NET_RETRY_INTERVAL_MS;
+    lastMotionMs = millis();
+    return;
+  }
+#endif
+  if (wifiIsConnected() && now - lastControlMs >= controlWaitMs) {
+    bool changed = false;
+    controlWaitMs = handleAiSwitch(changed) ? CONTROL_FETCH_INTERVAL_MS : NET_RETRY_INTERVAL_MS;
+    lastControlMs = millis();
+    if (changed) lastSyncMs = lastControlMs - FIREBASE_SYNC_INTERVAL_MS;  // 馬上回報，網頁才知道切好了
+    return;
+  }
+#endif
 
   if (now - lastTickMs < LOOP_INTERVAL_MS) {
     delay(5);
@@ -162,9 +186,10 @@ void loop() {
     lastSyncMs = now;
     lockSensors();
     uint32_t steps = fallGetStepCount();
+    bool aiEnabled = fallIsAiEnabled();
     unlockSensors();
-    reportNet("同步資料",
-              firebaseSyncData(currentGps, currentHealth, steps, currentFall, getEpochMs()));
+    reportNet("同步資料", firebaseSyncData(currentGps, currentHealth, steps, currentFall,
+                                           aiEnabled, getEpochMs()));
   }
 
 #if DEBUG_PRINT_SENSORS
@@ -285,6 +310,49 @@ void handleHealthMonitor() {
                  SPO2_ALERT_THRESHOLD + "%）";
     reportNet("LINE 血氧警報", lineSendHealthAlert(LINE_ALERT_SPO2, msg, currentGps, timestamp));
   }
+}
+
+// 上傳上次之後的加速度；失敗的話留到下次一起送
+bool handleLiveMotion() {
+  static MotionSample samples[LIVE_MOTION_BUFFER];
+  static uint32_t sentSeq = 0;
+
+  uint32_t nextSeq = sentSeq;
+  lockSensors();
+  uint16_t count = fallCopyMotion(nextSeq, samples);
+  unlockSensors();
+
+  unsigned long startMs = millis();
+  NetResult result = firebaseSendMotion(samples, count, nextSeq - count, getEpochMs());
+  reportNet("上傳即時加速度", result);
+  if (result != NET_OK) return false;
+  sentSeq = nextSeq;
+#if DEBUG_PRINT_SENSORS
+  Serial.printf("[即時] 上傳 %u 筆加速度，花 %lu ms，剩餘記憶體 %u KB（最低 %u KB）\n", count,
+                millis() - startMs, ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024);
+#else
+  (void)startMs;
+#endif
+  return true;
+}
+
+// 套用網頁上的 AI 開關
+bool handleAiSwitch(bool &changed) {
+  static bool lastWanted = true;  // 開機預設開啟
+  bool wanted = true;
+  NetResult result = firebaseFetchAiSwitch(wanted);
+  reportNet("讀取 AI 開關", result);
+  if (result != NET_OK) return false;
+
+  changed = (wanted != lastWanted);
+  if (changed) {
+    lockSensors();
+    fallSetAiEnabled(wanted);
+    unlockSensors();
+    lastWanted = wanted;
+    Serial.printf("[AI] 網頁切換：%s\n", wanted ? "開啟" : "關閉，只用閾值判斷");
+  }
+  return true;
 }
 
 // 下載 App 設定的圍欄，有變動才套用

@@ -102,6 +102,14 @@ static const char LINE_ROOT_CA[] =
 static bool wasConnected = false;
 static unsigned long lastReconnectMs = 0;
 
+static const char *const WIFI_LIST[][2] = {{WIFI_SSID, WIFI_PASSWORD}, {WIFI_SSID_2, WIFI_PASSWORD_2}};
+static const int WIFI_COUNT = strlen(WIFI_PASSWORD_2) > 0 ? 2 : 1;
+static int wifiIndex = 0;  // 目前在用（或正在試）的那一個
+
+static void wifiBegin() {
+  WiFi.begin(WIFI_LIST[wifiIndex][0], WIFI_LIST[wifiIndex][1]);
+}
+
 #if USE_FIREBASE
 static bool deviceRegistered = false;
 static unsigned long lastRegisterAttemptMs = 0;
@@ -118,17 +126,20 @@ static void startTimeSync() {
 }
 
 void networkInit() {
-  Serial.printf("[WiFi] 連線到 %s ", WIFI_SSID);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  unsigned long start = millis();
-  while (!wifiIsConnected() && millis() - start < WIFI_CONNECT_TIMEOUT_MS) {
-    delay(500);
-    Serial.print(".");
+  for (int i = 0; i < WIFI_COUNT && !wifiIsConnected(); i++) {
+    wifiIndex = i;
+    Serial.printf("[WiFi] 連線到 %s ", WIFI_LIST[i][0]);
+    if (i > 0) WiFi.disconnect();
+    wifiBegin();
+    unsigned long start = millis();
+    while (!wifiIsConnected() && millis() - start < WIFI_CONNECT_TIMEOUT_MS) {
+      delay(500);
+      Serial.print(".");
+    }
+    Serial.println();
   }
-  Serial.println();
 
   if (wifiIsConnected()) {
     Serial.printf("[WiFi] 已連線，IP %s，訊號 %d dBm\n",
@@ -136,7 +147,8 @@ void networkInit() {
     startTimeSync();
     wasConnected = true;
   } else {
-    Serial.println("[WiFi] 連線逾時，之後每 30 秒重試（ESP32 只支援 2.4 GHz WiFi）");
+    Serial.printf("[WiFi] 連線逾時，之後每 %d 秒重試（ESP32 只支援 2.4 GHz WiFi）\n",
+                  WIFI_RECONNECT_INTERVAL_MS / 1000);
   }
 
 #if USE_LINE
@@ -149,7 +161,8 @@ void networkInit() {
 void networkLoop() {
   bool connected = wifiIsConnected();
   if (connected && !wasConnected) {
-    Serial.printf("[WiFi] 已重新連線，IP %s\n", WiFi.localIP().toString().c_str());
+    Serial.printf("[WiFi] 已連線到 %s，IP %s\n", WIFI_LIST[wifiIndex][0],
+                  WiFi.localIP().toString().c_str());
     startTimeSync();
   } else if (!connected && wasConnected) {
     Serial.println("[WiFi] 斷線，持續重試");
@@ -160,8 +173,9 @@ void networkLoop() {
     // 限制重試頻率：一次連線要好幾秒，太頻繁會打斷正在進行的連線
     if (millis() - lastReconnectMs >= WIFI_RECONNECT_INTERVAL_MS) {
       lastReconnectMs = millis();
+      wifiIndex = (wifiIndex + 1) % WIFI_COUNT;
       WiFi.disconnect();
-      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      wifiBegin();
     }
     return;
   }
@@ -210,10 +224,41 @@ String timeGetFormatted() {
 // HTTPS：Firebase 與 LINE 共用
 // =====================================================================
 
+#if USE_FIREBASE
+// 定期的讀寫（PUT、GET）共用一條保持連線的 HTTPS，省掉每次約 1 秒的加密握手。
+// 跌倒與求救（POST）不走這裡：每次都開新連線，不受舊連線影響，也不會因為重試而重複通知。
+static WiFiClientSecure keepAliveClient;
+static HTTPClient keepAliveHttp;
+
+static int keepAliveRequest(const char *method, const String &url, const String &body,
+                            String *response) {
+  keepAliveClient.setCACert(FIREBASE_ROOT_CA);
+  keepAliveClient.setHandshakeTimeout(HTTP_TIMEOUT_MS / 1000);
+  keepAliveHttp.setReuse(true);
+  keepAliveHttp.setTimeout(HTTP_TIMEOUT_MS);
+
+  int code = -1;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    bool reused = keepAliveClient.connected();
+    if (!keepAliveHttp.begin(keepAliveClient, url)) return -1;
+    if (body.length() > 0) keepAliveHttp.addHeader("Content-Type", "application/json");
+    code = keepAliveHttp.sendRequest(method, body);
+    if (response && code > 0) *response = keepAliveHttp.getString();
+    keepAliveHttp.end();
+    if (code != 200 && code != 204) keepAliveClient.stop();
+    if (code > 0 || !reused) break;  // 只有舊連線已經失效時，才換新連線再試一次
+  }
+  return code;
+}
+#endif
+
 #if USE_FIREBASE || USE_LINE
 // 回傳 HTTP 狀態碼；負數表示連線失敗（含憑證驗證失敗）
 static int httpsRequest(const char *method, const String &url, const char *rootCa,
                         const String &body, const char *bearerToken, String *response) {
+#if USE_FIREBASE
+  keepAliveClient.stop();  // 先釋放記憶體，兩條加密連線同時開可能不夠用
+#endif
   WiFiClientSecure client;
   client.setCACert(rootCa);
 
@@ -231,7 +276,7 @@ static int httpsRequest(const char *method, const String &url, const char *rootC
 }
 
 static NetResult httpCodeToResult(int code) {
-  if (code == 200) return NET_OK;
+  if (code == 200 || code == 204) return NET_OK;
   if (code < 0) return NET_CONNECT_FAILED;
   if (code == 401 || code == 403) return NET_AUTH_FAILED;
   if (code == 429) return NET_RATE_LIMITED;
@@ -258,7 +303,9 @@ static NetResult firebaseWrite(const char *method, const String &path, JsonDocum
 #if USE_FIREBASE
   if (!wifiIsConnected()) return NET_NO_WIFI;
   String url = String("https://") + FIREBASE_HOST + path + ".json?auth=" + FIREBASE_AUTH;
-  int code = httpsRequest(method, url, FIREBASE_ROOT_CA, body, nullptr, nullptr);
+  int code = strcmp(method, "PUT") == 0
+                 ? keepAliveRequest(method, url + "&print=silent", body, nullptr)  // 不用回傳內容
+                 : httpsRequest(method, url, FIREBASE_ROOT_CA, body, nullptr, nullptr);
   NetResult result = httpCodeToResult(code);
   if (result != NET_OK) {
     Serial.printf("[Firebase] %s %s 失敗（HTTP %d，%s）\n", method, path.c_str(), code,
@@ -272,7 +319,7 @@ static NetResult firebaseWrite(const char *method, const String &path, JsonDocum
 }
 
 NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_t steps,
-                           bool fallDetected, uint64_t timestampMs) {
+                           bool fallDetected, bool aiEnabled, uint64_t timestampMs) {
   const String base = FIREBASE_PATH;
 
   JsonDocument latest;
@@ -285,6 +332,7 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
   latest["gpsValid"]     = gps.isValid;
   latest["healthValid"]  = health.isValid;
   latest["fallDetected"] = fallDetected;
+  latest["aiEnabled"]    = aiEnabled;
   NetResult result = firebaseWrite("PUT", base + "/latest", latest);
   if (result != NET_OK && result != NET_DISABLED) return result;
 
@@ -307,6 +355,41 @@ NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_
     firebaseWrite("PUT", base + "/location", doc);
   }
   return result;
+}
+
+NetResult firebaseSendMotion(const MotionSample *samples, uint16_t count, uint32_t firstSeq,
+                             uint64_t timestampMs) {
+  if (count == 0) return NET_OK;
+  JsonDocument doc;
+  addTimestamp(doc, timestampMs);
+  const MotionSample &last = samples[count - 1];
+  float mag = sqrtf((float)last.x * last.x + (float)last.y * last.y + (float)last.z * last.z);
+  doc["accelG"] = roundf(mag) / 100.0;  // 最新一筆的合成加速度，方便直接在 Firebase 看
+  doc["seq"] = firstSeq;
+  JsonArray x = doc["x"].to<JsonArray>(), y = doc["y"].to<JsonArray>(), z = doc["z"].to<JsonArray>();
+  for (uint16_t i = 0; i < count; i++) {
+    x.add(samples[i].x);
+    y.add(samples[i].y);
+    z.add(samples[i].z);
+  }
+  return firebaseWrite("PUT", String(FIREBASE_PATH) + "/liveMotion", doc);
+}
+
+NetResult firebaseFetchAiSwitch(bool &enabled) {
+#if USE_FIREBASE
+  if (!wifiIsConnected()) return NET_NO_WIFI;
+  String response;
+  int code = keepAliveRequest("GET", String("https://") + FIREBASE_HOST + FIREBASE_PATH +
+                              "/control.json?auth=" + FIREBASE_AUTH, String(), &response);
+  if (code != 200) return httpCodeToResult(code);
+  JsonDocument doc;
+  if (deserializeJson(doc, response)) return NET_SEND_FAILED;
+  enabled = doc["aiEnabled"] | true;
+  return NET_OK;
+#else
+  (void)enabled;
+  return NET_DISABLED;
+#endif
 }
 
 NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, float impactG,

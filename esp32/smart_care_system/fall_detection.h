@@ -28,6 +28,11 @@ struct FallResult {
   float aiConfidence;       // AI 信心度（0~1），-1 表示未使用 AI
 };
 
+// 即時曲線用的加速度，單位 0.01 g
+struct MotionSample {
+  int16_t x, y, z;
+};
+
 // 初始化 MPU6050 與 TFLite 模型
 bool fallDetectionInit();
 
@@ -39,8 +44,15 @@ bool fallReadImuData(ImuData &data);
 // 非阻塞，只有在確認流程結束當下回傳的 fallDetected 才可能為 true
 FallResult fallDetect();
 
-// AI 模型是否已成功載入
+// 目前是否用 AI 判斷（模型已載入，而且開關是開的）
 bool fallIsAiEnabled();
+
+// 開關 AI；關閉時只用閾值判斷。開機預設為開
+void fallSetAiEnabled(bool enabled);
+
+// 複製編號 nextSeq 之後的加速度，回傳筆數，nextSeq 更新成下一次要取的編號。
+// 只保留最近 LIVE_MOTION_BUFFER 筆，out 至少要有這個大小；太久沒取會跳號
+uint16_t fallCopyMotion(uint32_t &nextSeq, MotionSample *out);
 
 // 取得目前步數
 uint32_t fallGetStepCount();

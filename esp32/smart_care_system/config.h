@@ -29,7 +29,7 @@
 // --- AI ---
 // 1：用 SisFall 訓練的模型確認跌倒（需要 fall_detection_model.h 與 TensorFlowLite_ESP32 函式庫）
 // 0：只用閾值（撞擊後接近靜止就判定跌倒），誤報較多，但不用裝 TFLite
-#define ENABLE_AI       0
+#define ENABLE_AI       1
 
 // --- 網路 ---
 // 關掉時，原本要上傳 Firebase / 發送 LINE 的內容會印在序列埠，方便先檢查資料
@@ -40,6 +40,9 @@
 #define ENABLE_FIREBASE 0   // 上傳到 Firebase Realtime Database
 #endif
 #define ENABLE_LINE     0   // ESP32 直接發 LINE。LINE 已改由雲端函式發，保持 0，否則會收到兩次
+
+// 每 2 秒上傳加速度曲線，給 dashboard/ 的實機資料網頁即時顯示（會持續使用手機熱點的流量，不需要時設成 0）
+#define ENABLE_LIVE_MOTION 1
 
 // --- 除錯 ---
 #define DEBUG_PRINT_SENSORS 1      // 每秒把感測器讀數印在序列埠
@@ -65,8 +68,13 @@
 #define WIFI_SSID "YOUR_WIFI_SSID"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
 #endif
-#define WIFI_CONNECT_TIMEOUT_MS 15000    // 開機時最多等多久
-#define WIFI_RECONNECT_INTERVAL_MS 30000 // 斷線後多久重試一次
+// 第二個 WiFi（可不填）：第一個連不上時換這個，兩個輪流試。密碼空白就不使用
+#ifndef WIFI_SSID_2
+#define WIFI_SSID_2 ""
+#define WIFI_PASSWORD_2 ""
+#endif
+#define WIFI_CONNECT_TIMEOUT_MS 15000    // 開機時每個 WiFi 最多等多久
+#define WIFI_RECONNECT_INTERVAL_MS 15000 // 斷線後多久重試一次
 
 // Firebase Realtime Database
 // FIREBASE_HOST 只填網域，不要 https:// 也不要結尾的 /，例如：
@@ -119,8 +127,8 @@
 // =====================================================================
 // 5. 跌倒偵測
 // =====================================================================
-#define FALL_THRESHOLD_G 2.5f           // 加速度超過這個值（g）視為疑似跌倒
-#define FALL_GYRO_THRESHOLD_DPS 300.0f  // 或角速度超過這個值（度/秒）
+#define FALL_THRESHOLD_G 2.0f           // 加速度超過這個值（g）視為疑似跌倒
+#define FALL_GYRO_THRESHOLD_DPS 200.0f  // 或角速度超過這個值（度/秒）
 #define FALL_STILLNESS_THRESHOLD_G 0.3f // 閾值模式：衝擊後偏離 1g 小於這個值算靜止
 #define FALL_POST_IMPACT_SAMPLES 25     // 觸發後再收集 25 筆（0.5 秒）才判斷
 #define FALL_STILLNESS_SAMPLES 10       // 閾值模式：用最後 10 筆判斷是否靜止
@@ -147,7 +155,7 @@
 // =====================================================================
 #define BUTTON_DEBOUNCE_MS 30
 #define SOS_LONG_PRESS_MS 2000          // 長按 2 秒發出求救
-#define FALL_CANCEL_WINDOW_MS 15000     // 偵測到跌倒後倒數 15 秒，期間按一下可取消
+#define FALL_CANCEL_WINDOW_MS 10000     // 偵測到跌倒後倒數 10 秒，期間按一下可取消
 #define FALL_CANCEL_GRACE_MS 5000       // 取消後 5 秒內不再偵測（避免起身的動作又觸發）
 #define ALARM_AUTO_STOP_MS 60000UL      // 警報響 60 秒後自動停止（按一下也可停止）
 // 警報叫聲：高低音交替（頻率只對無源蜂鳴器有作用，有源蜂鳴器會持續響）
@@ -183,6 +191,10 @@
 #define GPS_UPDATE_INTERVAL_MS 5000
 #define HEALTH_UPDATE_INTERVAL_MS 3000
 #define FIREBASE_SYNC_INTERVAL_MS 10000
+#define LIVE_MOTION_INTERVAL_MS 2000     // 即時加速度多久上傳一次
+#define LIVE_MOTION_BUFFER 250           // 保留最近 250 筆（5 秒），網路稍慢也不會漏
+#define CONTROL_FETCH_INTERVAL_MS 3000   // 多久檢查一次網頁上的 AI 開關
+#define NET_RETRY_INTERVAL_MS 10000      // 上面兩項失敗後多久再試
 
 // 感測器任務（FreeRTOS）
 #define SENSOR_TASK_STACK 8192           // TFLite 推論需要比較大的堆疊

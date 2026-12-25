@@ -12,6 +12,7 @@
  *
  * Firebase 寫入路徑（elderId = USER_ID）：
  *   /users/{elderId}/latest             PUT   最新狀態（每 10 秒）
+ *   /users/{elderId}/liveMotion         PUT   最近約 2 秒的加速度（每 2 秒，ENABLE_LIVE_MOTION）
  *   /users/{elderId}/healthData/{push}  POST  心率血氧（量測有效時）
  *   /users/{elderId}/location           PUT   最新定位（GPS 有效時）
  *   /users/{elderId}/fallEvents/{push}  POST  確認的跌倒事件
@@ -19,6 +20,7 @@
  *   /users/{elderId}/device             PUT   配對碼與韌體版本（連上後寫一次）
  * 讀取：
  *   /users/{elderId}/geofences          App 設定的圍欄
+ *   /users/{elderId}/control            網頁上的 AI 開關（每 3 秒檢查）
  */
 
 #ifndef NETWORK_H
@@ -27,6 +29,7 @@
 #include <Arduino.h>
 #include "location.h"
 #include "health_monitor.h"
+#include "fall_detection.h"
 
 // 所有網路操作共用的結果
 enum NetResult {
@@ -52,7 +55,12 @@ String timeGetFormatted();  // 已校時則回傳 "yyyy-MM-dd HH:mm:ss"（UTC+8�
 // ---------------- Firebase ----------------
 
 NetResult firebaseSyncData(const GpsData &gps, const HealthData &health, uint32_t steps,
-                           bool fallDetected, uint64_t timestampMs);
+                           bool fallDetected, bool aiEnabled, uint64_t timestampMs);
+// 上傳一段加速度；firstSeq 是第一筆的編號，網頁用它把前後兩段接起來
+NetResult firebaseSendMotion(const MotionSample *samples, uint16_t count, uint32_t firstSeq,
+                             uint64_t timestampMs);
+// 讀取網頁上的 AI 開關；沒有設定過就是開
+NetResult firebaseFetchAiSwitch(bool &enabled);
 // confidence：AI 信心度，-1 表示閾值判斷；impactG：衝擊時的最大加速度（g）
 NetResult firebaseSendFallEvent(const GpsData &gps, float confidence, float impactG,
                                 uint64_t timestampMs);

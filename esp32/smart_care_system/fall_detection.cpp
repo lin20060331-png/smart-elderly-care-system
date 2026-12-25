@@ -58,6 +58,7 @@ alignas(16) static uint8_t tflArena[TFLITE_ARENA_SIZE];
 #endif // FALL_ML_ENABLED
 
 static bool tflModelLoaded = false;
+static bool aiSwitchedOn = true;  // 網頁上的 AI 開關
 
 // IMU 環形緩衝區（模型輸入單位）
 // 每筆：ax, ay, az（m/s²）, gx, gy, gz（度/秒）
@@ -77,6 +78,10 @@ static float prevMagnitude = 1.0f; // 上一次合成加速度
 // 最近一筆讀數（給序列埠顯示用）
 static ImuData lastImu = {0, 0, 0, 0, 0, 0};
 static bool hasLastImu = false;
+
+// 即時曲線用的環形緩衝區，第 n 筆放在 n % LIVE_MOTION_BUFFER
+static MotionSample motionBuffer[LIVE_MOTION_BUFFER];
+static uint32_t motionSeq = 0;  // 開機後的總筆數
 
 // MPU6050 暫存器定義
 #define MPU6050_REG_PWR_MGMT_1   0x6B
@@ -330,6 +335,10 @@ FallResult fallDetect() {
   // 更新計步器與環形緩衝區
   updateStepCounter(accelMag);
   pushImuSample(imuData);
+  motionBuffer[motionSeq % LIVE_MOTION_BUFFER] = {(int16_t)lroundf(imuData.ax * 100),
+                                                  (int16_t)lroundf(imuData.ay * 100),
+                                                  (int16_t)lroundf(imuData.az * 100)};
+  motionSeq++;
 
   // 第一階段：閾值判定
   if (pendingSamples < 0) {
@@ -354,7 +363,7 @@ FallResult fallDetect() {
   result.impactMagnitude = peakImpactG;
 
   // 第二階段：AI 模型確認
-  float confidence = runTfLiteInference();
+  float confidence = aiSwitchedOn ? runTfLiteInference() : -1.0f;
   result.aiConfidence = confidence;
 
   if (confidence >= 0.0f) {
@@ -365,7 +374,7 @@ FallResult fallDetect() {
                   confidence,
                   result.aiConfirmed ? "確認跌倒" : "非跌倒");
   } else {
-    // AI 模型不可用，退回純閾值判定：衝擊後接近靜止（倒地不起）視為跌倒
+    // AI 關閉或模型不可用，退回純閾值判定：衝擊後接近靜止（倒地不起）視為跌倒
     if (isStillAfterImpact()) {
       result.fallDetected = true;
       Serial.println("[跌倒偵測] 閾值模式：衝擊後靜止，判定為跌倒");
@@ -378,7 +387,19 @@ FallResult fallDetect() {
 }
 
 bool fallIsAiEnabled() {
-  return tflModelLoaded;
+  return tflModelLoaded && aiSwitchedOn;
+}
+
+void fallSetAiEnabled(bool enabled) {
+  aiSwitchedOn = enabled;
+}
+
+uint16_t fallCopyMotion(uint32_t &nextSeq, MotionSample *out) {
+  uint32_t oldest = motionSeq > LIVE_MOTION_BUFFER ? motionSeq - LIVE_MOTION_BUFFER : 0;
+  if (nextSeq < oldest) nextSeq = oldest;
+  uint16_t count = 0;
+  while (nextSeq < motionSeq) out[count++] = motionBuffer[nextSeq++ % LIVE_MOTION_BUFFER];
+  return count;
 }
 
 uint32_t fallGetStepCount() {
