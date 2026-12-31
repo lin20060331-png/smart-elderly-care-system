@@ -2,7 +2,7 @@
 
 > **2026 智慧醫護創新科技全國應用大賽　創新科技組　第二名**
 
-**[▶ 線上模擬展示](https://lin20060331-png.github.io/smart-elderly-care-system/)**：不需硬體，在瀏覽器模擬跌倒、心率血氧異常、走出圍欄，看裝置、雲端、App 推播與 LINE 通知的完整流程。
+**[▶ 實機資料網頁](https://lin20060331-png.github.io/smart-elderly-care-system/)**：貼上資料庫密鑰後顯示 ESP32 上傳的即時加速度、跌倒與求救紀錄，可切換 AI。沒有硬體請看[模擬展示](https://lin20060331-png.github.io/smart-elderly-care-system/demo.html)。
 
 長者配戴 ESP32 裝置，跌倒、走出設定範圍或心率血氧異常時，照護者會在 Flutter App 收到推播，家屬也會收到 LINE 通知。跌倒判斷先用加速度閾值篩選，再用公開資料集 SisFall 訓練的 TFLite 模型確認，雲端使用 Firebase。
 
